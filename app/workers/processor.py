@@ -142,6 +142,9 @@ def dispatch(rt, db, task, svc):
         row = db.get(JobProfile, entity_id)
         return JobService(*args).parse(row) if row else {"deleted": True}
     if kind == "PARSE_RESUME":
+        from app.db.resume_repository import lock_resume_library
+
+        lock_resume_library(db, task.user_id)
         row = db.get(ResumeAsset, entity_id)
         return ResumeService(*args).parse(row) if row and row.parse_status != "DELETED" else {"deleted": True}
     if kind in ("PREPARE_INTERVIEW", "GENERATE_REPORT"):

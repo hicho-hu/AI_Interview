@@ -1,4 +1,5 @@
 from celery import Celery
+from celery.schedules import crontab
 
 from app.core.config import Settings
 
@@ -15,6 +16,10 @@ celery_app.conf.update(
         "outbox-pump": {"task": "outbox.pump", "schedule": 2.0},
         "media-retention": {"task": "media.cleanup", "schedule": 3600.0},
         "interview-timeout": {"task": "interview.timeout", "schedule": 30.0},
+        "question-bank-weekly": {
+            "task": "question-bank.crawl-enabled",
+            "schedule": crontab(day_of_week="sun", hour=3, minute=0),
+        },
     },
 )
 
@@ -34,9 +39,7 @@ def pump():
     with rt.db.session() as db:
         task_ids = task_ids_for_runtime(rt, db)
         tasks = db.scalars(
-            select(Task)
-            .where(Task.id.in_(task_ids), eligible())
-            .with_for_update(skip_locked=True)
+            select(Task).where(Task.id.in_(task_ids), eligible()).with_for_update(skip_locked=True)
         ).all()
         for task in tasks:
             task.status = "QUEUED"
@@ -77,5 +80,31 @@ def expire():
     rt = Runtime(settings)
     try:
         expire_interviews(rt)
+    finally:
+        rt.db.engine.dispose()
+
+
+@celery_app.task(name="question-bank.crawl-enabled", ignore_result=True)
+def crawl_enabled_questions():
+    from app.modules.question_bank import QuestionBankService
+    from app.runtime import Runtime
+
+    rt = Runtime(settings)
+    try:
+        with rt.db.session() as db:
+            QuestionBankService(db, settings.github_token).crawl_enabled("SCHEDULED")
+    finally:
+        rt.db.engine.dispose()
+
+
+@celery_app.task(name="question-bank.crawl-source", ignore_result=True)
+def crawl_question_source(source_id):
+    from app.modules.question_bank import QuestionBankService
+    from app.runtime import Runtime
+
+    rt = Runtime(settings)
+    try:
+        with rt.db.session() as db:
+            QuestionBankService(db, settings.github_token).crawl_enabled("MANUAL", [source_id])
     finally:
         rt.db.engine.dispose()

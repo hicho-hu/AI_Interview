@@ -6,6 +6,7 @@ from sqlalchemy import select
 from app.core.errors import BusinessError, require
 from app.core.security import utcnow
 from app.db.models import Consent, RevokedToken, Usage, User
+from app.db.user_repository import find_user, storage_owner_key
 from app.modules.shared import Service
 
 
@@ -71,7 +72,7 @@ class IdentityService(Service):
     def authenticate(self, token):
         claims = self.rt.security.decode(token)
         revoked = self.db.scalar(select(RevokedToken).where(RevokedToken.jti == claims["jti"]))
-        user = self.db.get(User, claims["sub"])
+        user = find_user(self.db, claims["sub"])
         require(
             not revoked and user is not None and user.status in ("ACTIVE", "DELETING"),
             "AUTH_UNAUTHORIZED",
@@ -118,6 +119,8 @@ class IdentityService(Service):
                 avatar_url = MediaService(self.rt, self.db, user.id).view(asset)["download_url"]
         return {
             "id": user.id,
+            "uid": str(user.uid),
+            "storage_owner_key": storage_owner_key(self.db, user.id),
             "email": self.rt.security.decrypt(account.email_encrypted)
             if account and account.email_encrypted
             else None,

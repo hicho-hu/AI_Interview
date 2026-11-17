@@ -126,18 +126,35 @@ class S3Storage:
 
 
 def extract_resume(data, mime):
+    try:
+        return _extract_resume(data, mime)
+    except BusinessError:
+        raise
+    except Exception as exc:
+        # Malformed PDF/ZIP/XML errors should be actionable, and must not trigger
+        # expensive retries of the same unreadable document.
+        raise BusinessError("RESUME_INVALID_DOCUMENT", "文件无法读取，请重新导出为PDF或DOCX后上传") from exc
+
+
+def _extract_resume(data, mime):
     require(len(data) <= 10 * 1024 * 1024, "MEDIA_TOO_LARGE", "简历最大 10MB", 413)
     if mime == "application/pdf":
         from pypdf import PdfReader
 
-        reader = PdfReader(io.BytesIO(data), strict=True)
+        try:
+            reader = PdfReader(io.BytesIO(data), strict=False)
+        except Exception as exc:
+            raise BusinessError("RESUME_INVALID_DOCUMENT", "PDF文件无法读取，请重新导出为PDF后上传") from exc
         require(
             not reader.is_encrypted and len(reader.pages) <= 50,
             "RESUME_UNSAFE",
             "请上传未加密且不超过 50 页的简历",
         )
         require(
-            "/JavaScript" not in str(reader.trailer) and b"/EmbeddedFile" not in data,
+            "/JavaScript" not in str(reader.root_object.get("/Names", {}))
+            and "/JavaScript" not in str(reader.root_object.get("/OpenAction", {}))
+            and b"/JavaScript" not in data
+            and b"/EmbeddedFile" not in data,
             "RESUME_UNSAFE",
             "简历不允许脚本和嵌入附件",
         )
@@ -161,17 +178,45 @@ def extract_resume(data, mime):
                 "RESUME_UNSAFE",
                 "不支持宏或嵌入对象",
             )
+            from lxml import etree
+
             for name in archive.namelist():
                 if name.endswith(".rels"):
-                    require(
-                        b'TargetMode="External"' not in archive.read(name),
-                        "RESUME_UNSAFE",
-                        "文档不允许外部资源",
+                    xml = archive.read(name)
+                    require(b"<!DOCTYPE" not in xml.upper(), "RESUME_UNSAFE", "文档关系格式不安全")
+                    root = etree.fromstring(
+                        xml, parser=etree.XMLParser(resolve_entities=False, no_network=True)
                     )
+                    for relation in root:
+                        if relation.get("TargetMode") == "External":
+                            require(
+                                relation.get("Type", "").endswith("/hyperlink")
+                                and relation.get("Target", "")
+                                .lower()
+                                .startswith(("https://", "http://", "mailto:", "tel:")),
+                                "RESUME_UNSAFE",
+                                "文档包含外部图片、嵌入对象或不安全链接，请移除后上传",
+                            )
         document = Document(io.BytesIO(data))
-        text = "\n".join(
-            [p.text for p in document.paragraphs]
-            + [c.text for t in document.tables for r in t.rows for c in r.cells]
-        )
-    require(0 < len(text.strip()) <= 60000, "RESUME_TEXT_UNAVAILABLE", "无法提取简历文字或文本过长")
+        from docx.table import Table
+
+        def paragraphs(container):
+            for block in container.iter_inner_content():
+                if isinstance(block, Table):
+                    for row in block.rows:
+                        seen = set()
+                        for cell in row.cells:
+                            if cell._tc not in seen:
+                                seen.add(cell._tc)
+                                yield from paragraphs(cell)
+                else:
+                    yield block.text
+
+        text = "\n".join(paragraphs(document))
+    require(
+        text.strip(),
+        "RESUME_TEXT_UNAVAILABLE",
+        "未提取到可读文字。扫描件或图片型PDF请先转为可复制文字的PDF，或上传DOCX版本",
+    )
+    require(len(text.strip()) <= 60000, "RESUME_TEXT_TOO_LONG", "简历文字超过60000字，请精简后上传")
     return text.strip()

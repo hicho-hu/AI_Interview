@@ -1,4 +1,4 @@
-# AI 模拟面试后端
+# AI面试官后端
 
 语音/视频连续面试新增：即时执行回答、SSE 流式追问、Qwen 实时字幕、24 kHz PCM 语音首包播放及整场 WebVTT 字幕保存。协议、恢复策略及配置见 [低延迟面试](docs/live-conversation.md)。
 
@@ -7,6 +7,8 @@
 ## 启动
 
 本地 dev/prod 配置分别保存在 `.env.dev` 和 `.env.prod`，选定后复制为 `.env`；两份文件包含凭证，不提交 Git。环境差异、生产待填项及切换方法见 [环境配置](docs/environments.md)。
+
+用户主键 `users.id` 和关联用户的外键使用 BIGINT，从 `10000000` 开始递增；`users.uid` 与主键相同。旧 UUID 通过兼容映射保留令牌、链接和文件访问能力。分配规则与迁移方法见 [数字用户 UID](docs/user-uids.md)。
 
 当前本机环境可以一条命令启动（读取 `.env`，后台运行 API、Celery Worker 和 Beat）：
 

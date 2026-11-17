@@ -153,7 +153,7 @@ def test_voice_asr_tts_and_private_media(client):
         client.post(
             path + "/turns/" + row["current_question"]["id"] + "/submit",
             headers={**headers, "Idempotency-Key": "audio-answer"},
-            json={"asset_id": result["asset_id"], "client_duration_ms": 1000},
+            json={"asset_id": result["asset_id"], "client_duration_ms": 1000, "end_session": True},
         )
     )
     assert data(client.get("/api/v1/tasks/" + submitted["task_id"], headers=headers))["status"] == "SUCCEEDED"
@@ -193,7 +193,7 @@ def test_low_asr_quality_clarifies_and_excludes_scoring(client):
         client.post(
             path + "/turns/" + new["current_question"]["id"] + "/submit",
             headers={**headers, "Idempotency-Key": "clarified"},
-            json={"text": ANSWER},
+            json={"text": ANSWER, "end_session": True},
         )
     )
     report = data(client.get(path + "/report", headers=headers))["report"]
@@ -289,7 +289,7 @@ def test_video_segments_are_associated_replayed_and_transcribed(client, monkeypa
         client.post(
             path + "/turns/" + row["current_question"]["id"] + "/submit",
             headers={**headers, "Idempotency-Key": "segments"},
-            json={"asset_ids": assets, "client_duration_ms": 2000},
+            json={"asset_ids": assets, "client_duration_ms": 2000, "end_session": True},
         )
     )
     assert (

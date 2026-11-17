@@ -79,18 +79,7 @@ def resumes(
     db=Depends(db_session, scope="function"),
     user=Depends(current_user),
 ):
-    rows, total = page_query(
-        db,
-        select(ResumeAsset)
-        .where(ResumeAsset.user_id == user.id, ResumeAsset.parse_status != "DELETED")
-        .order_by(ResumeAsset.created_at.desc()),
-        page,
-        page_size,
-    )
-    svc = service(ResumeService, request, db, user)
-    return ok(
-        request, {"items": [svc.view(r) for r in rows], "total": total, "page": page, "page_size": page_size}
-    )
+    return ok(request, service(ResumeService, request, db, user).list(page, page_size))
 
 
 @router.get("/resumes/{resume_id}", response_model=Envelope)
@@ -106,6 +95,4 @@ def resume(
 def delete_resume(
     resume_id: str, request: Request, db=Depends(db_session, scope="function"), user=Depends(current_user)
 ):
-    row = owned(db, ResumeAsset, resume_id, user.id)
-    row.parse_status, row.text_encrypted, row.summary_encrypted = "DELETED", None, None
-    return ok(request, service(MediaService, request, db, user).delete(row.asset_id))
+    return ok(request, service(ResumeService, request, db, user).delete(resume_id))

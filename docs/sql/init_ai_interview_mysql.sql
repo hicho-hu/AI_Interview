@@ -22,6 +22,8 @@
 --   └─ product:write
 --   └─ quality:assign
 --   └─ quality:read
+--   └─ question:read
+--   └─ question:write
 --   └─ user:read
 -- SUPPORT（客服人员）
 --   └─ dashboard:read

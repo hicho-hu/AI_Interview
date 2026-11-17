@@ -9,10 +9,15 @@ from sqlalchemy import inspect, text
 
 from alembic import command
 from app.db.models import Base
+from app.db.numeric_user_keys_v1 import ID_COMMENT, REFERENCES, reference_comment
 from app.db.schema_docs_v1 import COLUMN_DOCS, TABLE_COMMENTS, comment_alter_statements
 from scripts.export_schema_sql import render_bootstrap_sql, render_comments_sql
 
 ROOT = Path(__file__).parents[1]
+CURRENT_COMMENTS = {
+    ("users", "id"): ID_COMMENT,
+    **{(table, column): reference_comment(old) for table, column, _, old in REFERENCES},
+}
 
 
 def test_every_table_and_field_has_a_chinese_comment():
@@ -30,8 +35,11 @@ def test_every_table_and_field_has_a_chinese_comment():
         if name in Base.metadata.tables:
             table = Base.metadata.tables[name]
             assert table.comment == TABLE_COMMENTS[name]
-            for column in table.c:
-                assert column.comment == columns[column.name].comment or (name, column.name) in (
+            for key, spec in columns.items():
+                assert table.c[key].comment in (spec.comment, CURRENT_COMMENTS.get((name, key))) or (
+                    name,
+                    key,
+                ) in (
                     ("users", "status"),
                     ("user_consents", "consent_type"),
                 )
@@ -104,7 +112,7 @@ def column_metadata(connection):
             + " FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() ORDER BY TABLE_NAME, ORDINAL_POSITION"
         )
     )
-    return [tuple(row) for row in rows if row[0] in COLUMN_DOCS]
+    return [tuple(row) for row in rows if row[0] in COLUMN_DOCS and row[1] in COLUMN_DOCS[row[0]]]
 
 
 def assert_comments(connection):
@@ -112,7 +120,12 @@ def assert_comments(connection):
     for name, columns in COLUMN_DOCS.items():
         assert inspector.get_table_comment(name)["text"] == TABLE_COMMENTS[name]
         for column in inspector.get_columns(name):
-            assert column["comment"] == columns[column["name"]].comment or (name, column["name"]) in (
+            if column["name"] not in columns:
+                continue
+            assert column["comment"] in (
+                columns[column["name"]].comment,
+                CURRENT_COMMENTS.get((name, column["name"])),
+            ) or (name, column["name"]) in (
                 ("users", "status"),
                 ("user_consents", "consent_type"),
             )
@@ -166,7 +179,8 @@ def test_mysql_online_comment_migration_preserves_custom_defaults_and_collation(
             )
         )
         before = column_metadata(connection)
-    command.upgrade(config, "head")
+    command.upgrade(config, "3b9e7c2a4106")
     with rt.db.engine.connect() as connection:
         assert column_metadata(connection) == before
         assert_comments(connection)
+    command.upgrade(config, "head")

@@ -89,6 +89,7 @@ class Settings(BaseSettings):
     ffmpeg_bin: str = "ffmpeg"
     ffprobe_bin: str = "ffprobe"
     task_lease_seconds: int = 900
+    github_token: str = Field("", repr=False)
 
     @model_validator(mode="after")
     def configuration_guards(self):

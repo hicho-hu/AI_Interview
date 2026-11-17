@@ -22,6 +22,8 @@ PERMISSIONS = {
         "growth:read",
         "growth:write",
         "ai:read",
+        "question:read",
+        "question:write",
     },
     "SUPPORT": {
         "dashboard:read",

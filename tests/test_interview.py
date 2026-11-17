@@ -22,7 +22,7 @@ def test_full_text_interview_and_versioned_report(client):
             client.post(
                 path + "/turns/" + row["current_question"]["id"] + "/submit",
                 headers={**headers, "Idempotency-Key": f"answer-{i}"},
-                json={"text": ANSWER},
+                json={"text": ANSWER, "end_session": i == 1},
             )
         )
         assert (
@@ -41,7 +41,7 @@ def test_full_text_interview_and_versioned_report(client):
     with client.app.state.runtime.db.session() as db:
         assert db.scalar(select(func.count()).select_from(Report)) == 2
         assert db.scalar(select(Usage).where(Usage.usage_type == "INTERVIEW")).status == "CONSUMED"
-        assert db.scalar(select(func.count()).select_from(AICallLog)) >= 6
+        assert db.scalar(select(func.count()).select_from(AICallLog)) >= 5
 
 
 def test_idempotency_and_quota_release(client):
@@ -99,8 +99,15 @@ def test_follow_up_bound_and_empty_report(client):
                 json={"text": "我使用过 Python。"},
             )
         )
-    assert data(client.get(path, headers=headers))["status"] == "COMPLETED"
-    assert len(data(client.get(path + "/turns", headers=headers))["items"]) == 2
+    assert data(client.get(path, headers=headers))["status"] == "IN_PROGRESS"
+    turns = data(client.get(path + "/turns", headers=headers))["items"]
+    assert sum(turn["turn_type"] == "FOLLOW_UP" for turn in turns) == 1
+    assert len(turns) == 3  # Plenty of time remains, so the server asks another main question.
+    data(
+        client.post(
+            path + "/finish", headers={**headers, "Idempotency-Key": "finish"}, json={"reason": "USER"}
+        )
+    )
 
 
 def test_time_limit_and_finish_idempotency(client):
@@ -144,7 +151,7 @@ def test_long_report_is_bounded_and_preserves_all_reviews(client):
             client.post(
                 path + "/turns/" + current["id"] + "/submit",
                 headers={**headers, "Idempotency-Key": f"long-{i}"},
-                json={"text": "真实项目开发细节。" * 1600},
+                json={"text": "真实项目开发细节。" * 1600, "end_session": i == 1},
             )
         )
     report = data(client.get(path + "/report", headers=headers))["report"]

@@ -31,7 +31,9 @@ def test_mysql_ddl_supports_large_encrypted_reports_and_microseconds():
         assert "ENGINE=InnoDB" in sql
         assert "CHARSET=utf8mb4" in sql
         assert "COLLATE utf8mb4_0900_bin" in sql
-        assert "DATETIME(6)" in sql
+        for column in table.c:
+            if isinstance(column.type, UTCDateTime):
+                assert f"{column.name} DATETIME(6)" in sql
     assert "content_encrypted LONGTEXT" in str(CreateTable(Report.__table__).compile(dialect=dialect))
     assert "config_json JSON" in str(CreateTable(Interview.__table__).compile(dialect=dialect))
 

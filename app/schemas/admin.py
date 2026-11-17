@@ -17,6 +17,61 @@ class Reason(DTO):
     reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=5, max_length=500)]
 
 
+class QuestionSourceCreate(DTO):
+    name: Text = Field(max_length=200)
+    author_name: Text = Field(max_length=200)
+    source_type: Literal["GITHUB", "RSS", "WEB"]
+    source_url: Text = Field(max_length=1000)
+    branch: Optional[str] = Field(None, max_length=150)
+    include_json: dict = Field(default_factory=dict)
+    permission_status: Literal["AUTHORIZED", "OPEN_LICENSE", "METADATA_ONLY", "PENDING", "RESTRICTED"]
+    license_type: str = Field("UNKNOWN", max_length=100)
+    commercial_allowed: bool = False
+    attribution_required: bool = True
+    enabled: bool = True
+
+
+class QuestionSourcePatch(DTO):
+    name: Optional[Text] = Field(None, max_length=200)
+    author_name: Optional[Text] = Field(None, max_length=200)
+    include_json: Optional[dict] = None
+    permission_status: Optional[
+        Literal["AUTHORIZED", "OPEN_LICENSE", "METADATA_ONLY", "PENDING", "RESTRICTED"]
+    ] = None
+    license_type: Optional[str] = Field(None, max_length=100)
+    commercial_allowed: Optional[bool] = None
+    attribution_required: Optional[bool] = None
+    enabled: Optional[bool] = None
+    branch: Optional[str] = Field(None, max_length=150)
+
+
+class CompanyInput(DTO):
+    code: Text = Field(max_length=40, pattern=r"^[A-Z][A-Z0-9_]+$")
+    name: Text = Field(max_length=100)
+    full_name: Text = Field(max_length=200)
+    aliases_json: list[str] = Field(default_factory=list, max_length=30)
+    website_url: str = Field(max_length=1000, pattern=r"^https://")
+    logo_url: Optional[str] = Field(None, max_length=1000, pattern=r"^https://")
+    industry: str = Field("", max_length=100)
+    description: str = Field("", max_length=3000)
+    status: Literal["ACTIVE", "HIDDEN"] = "ACTIVE"
+    sort_order: int = Field(0, ge=0, le=100000)
+
+
+class QuestionCompanyInput(DTO):
+    company_ids: list[str] = Field(max_length=30)
+    evidence_url: str = Field(max_length=1500, pattern=r"^https://")
+    association_type: Literal["PUBLIC_REPORT", "OFFICIAL", "UNVERIFIED"] = "PUBLIC_REPORT"
+
+
+class QuestionPositionInput(DTO):
+    position_codes: list[str] = Field(min_length=1, max_length=30)
+
+
+class QuestionCatalogInput(QuestionCompanyInput):
+    position_codes: list[str] = Field(min_length=1, max_length=30)
+
+
 class AdminCreate(DTO):
     login_name: Text = Field(pattern=r"^[a-zA-Z0-9_.-]{3,80}$")
     display_name: Text = Field(max_length=80)

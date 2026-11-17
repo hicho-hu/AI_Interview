@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy import func, select
 
 from app.api.dependencies import admin_user, current_user, db_session, ok, service
+from app.db.admin_repository import with_user_uids
 from app.db.models import AICallLog, AuditLog, Feedback, Interview, User
 from app.db.repository import owned, page_query
 from app.modules.shared import Service
@@ -80,6 +81,7 @@ def reply(
     row.status = data.status
     row.reply_encrypted = request.app.state.runtime.security.encrypt(data.reply)
     from app.modules.admin.auth import AdminAuth
+
     AdminAuth(request.app.state.runtime, db, request).audit(user.id, "FEEDBACK_REPLIED", row.id)
     return ok(request, {"id": row.id, "status": row.status})
 
@@ -109,31 +111,34 @@ def ai_calls(
     rows, total = page_query(db, select(AICallLog).order_by(AICallLog.created_at.desc()), page, page_size)
     return ok(
         request,
-        {
-            "items": [
-                {
-                    k: getattr(r, k)
-                    for k in (
-                        "id",
-                        "user_id",
-                        "interview_id",
-                        "turn_id",
-                        "provider",
-                        "model",
-                        "call_type",
-                        "input_tokens",
-                        "output_tokens",
-                        "latency_ms",
-                        "cost_microunits",
-                        "units",
-                        "status",
-                        "request_id",
-                    )
-                }
-                for r in rows
-            ],
-            "total": total,
-        },
+        with_user_uids(
+            db,
+            {
+                "items": [
+                    {
+                        k: getattr(r, k)
+                        for k in (
+                            "id",
+                            "user_id",
+                            "interview_id",
+                            "turn_id",
+                            "provider",
+                            "model",
+                            "call_type",
+                            "input_tokens",
+                            "output_tokens",
+                            "latency_ms",
+                            "cost_microunits",
+                            "units",
+                            "status",
+                            "request_id",
+                        )
+                    }
+                    for r in rows
+                ],
+                "total": total,
+            },
+        ),
     )
 
 
@@ -148,14 +153,17 @@ def audits(
     rows, total = page_query(db, select(AuditLog).order_by(AuditLog.created_at.desc()), page, page_size)
     return ok(
         request,
-        {
-            "items": [
-                {
-                    k: getattr(r, k)
-                    for k in ("id", "user_id", "action", "resource_id", "request_id", "created_at")
-                }
-                for r in rows
-            ],
-            "total": total,
-        },
+        with_user_uids(
+            db,
+            {
+                "items": [
+                    {
+                        k: getattr(r, k)
+                        for k in ("id", "user_id", "action", "resource_id", "request_id", "created_at")
+                    }
+                    for r in rows
+                ],
+                "total": total,
+            },
+        ),
     )

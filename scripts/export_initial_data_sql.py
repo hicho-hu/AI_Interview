@@ -10,6 +10,7 @@ from urllib.parse import quote
 
 from app.core.config import Settings
 from app.core.security import Security
+from app.db.models import Base  # noqa: F401  # Register every mapped table before importing billing models.
 from app.modules.admin.security import PERMISSIONS, ROLE_LABELS, password_hash
 from app.modules.billing.service import PRODUCTS
 from app.schemas.admin import AdminCreate, ProductInput
@@ -176,7 +177,9 @@ def write_private(path, contents):
         raise
 
 
-def export_initial_data(output_dir, settings, login_name="admin", display_name="超级管理员", enable_mfa=False):
+def export_initial_data(
+    output_dir, settings, login_name="admin", display_name="超级管理员", enable_mfa=False
+):
     password = os.environ.get("ADMIN_BOOTSTRAP_PASSWORD") or secrets.token_urlsafe(24)
     admin = AdminCreate(
         login_name=login_name, display_name=display_name, password=password, role="SUPER_ADMIN"
@@ -187,7 +190,9 @@ def export_initial_data(output_dir, settings, login_name="admin", display_name="
         else None
     )
     mfa_encrypted = Security(settings).encrypt(mfa_secret) if mfa_secret else None
-    sql = render_initial_data_sql(admin.login_name, admin.display_name, password_hash(password), mfa_encrypted)
+    sql = render_initial_data_sql(
+        admin.login_name, admin.display_name, password_hash(password), mfa_encrypted
+    )
     output_dir = Path(output_dir)
     output_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     sql_path, credentials_path = output_dir / SQL_FILENAME, output_dir / CREDENTIALS_FILENAME
@@ -215,7 +220,9 @@ def export_initial_data(output_dir, settings, login_name="admin", display_name="
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--template", action="store_true", help="Print the shared SQL template without credentials")
+    parser.add_argument(
+        "--template", action="store_true", help="Print the shared SQL template without credentials"
+    )
     parser.add_argument("--output-dir", type=Path, default=Path("var/bootstrap"))
     parser.add_argument("--login-name", default="admin")
     parser.add_argument("--display-name", default="超级管理员")
@@ -231,7 +238,9 @@ def main():
     except FileExistsError:
         parser.exit(1, "初始化文件已存在；保留原凭证，或用 --output-dir 指定新的目录。\n")
     except ValueError:
-        parser.exit(2, "请检查环境配置及管理员参数：登录名须为 3 至 80 位字母、数字或 _.-，密码须为 12 至 128 位。\n")
+        parser.exit(
+            2, "请检查环境配置及管理员参数：登录名须为 3 至 80 位字母、数字或 _.-，密码须为 12 至 128 位。\n"
+        )
     print(f"初始化 SQL：{sql_path}")
     print(f"管理员凭证：{credentials_path}（0600，仅本地保存）")
     print("仅生成文件，未连接或修改数据库。")

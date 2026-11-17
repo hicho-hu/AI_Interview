@@ -112,7 +112,7 @@ def test_report_rejects_fabricated_evidence(client):
         client.post(
             path + "/turns/" + row["current_question"]["id"] + "/submit",
             headers={**headers, "Idempotency-Key": "answer"},
-            json={"text": ANSWER},
+            json={"text": ANSWER, "end_session": True},
         )
     )
     report_task = data(client.get(path, headers=headers))["report_task_id"]

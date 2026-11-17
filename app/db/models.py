@@ -2,6 +2,7 @@ from sqlalchemy import (
     JSON,
     BigInteger,
     Column,
+    ColumnDefault,
     ForeignKey,
     Index,
     Integer,
@@ -12,8 +13,14 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import declarative_base
 
 from app.core.security import new_id, utcnow
+from app.db.question_bank_schema_v1 import define as define_question_bank
+from app.db.question_company_schema_v1 import SOURCE_TYPE_COMMENT
+from app.db.question_company_schema_v1 import define as define_question_companies
+from app.db.question_position_schema_v1 import define as define_question_positions
 from app.db.schema_docs_v1 import attach_schema_documentation
 from app.db.types import MYSQL_TABLE_OPTIONS, LongText, UTCDateTime
+from app.db.user_repository import allocate_user_id, allocate_user_uid, copy_user_id
+from app.db.user_uid_schema_v1 import UID_INDEX, sequence_table, uid_column
 
 Base = declarative_base()
 Json = JSON().with_variant(JSONB(), "postgresql")
@@ -236,6 +243,10 @@ class Feedback(Entity, Base):
 
 
 attach_schema_documentation(Base.metadata)
+# Extend the current model after applying the immutable historical COMMENT snapshot.
+User.uid = uid_column(default=allocate_user_uid)
+Index(UID_INDEX, User.uid, unique=True)
+sequence_table(Base.metadata)
 Base.metadata.tables[
     "users"
 ].c.status.comment = "账号状态：ACTIVE=正常，FROZEN=冻结，DELETING=删除中，DELETED=已删除"
@@ -251,3 +262,12 @@ from app.db import (  # noqa: E402, F401
     entitlement_models,
     growth_models,
 )
+from app.db.numeric_user_keys_v1 import apply_current_schema  # noqa: E402
+
+apply_current_schema(Base.metadata)
+define_question_bank(Base.metadata)
+define_question_companies(Base.metadata)
+define_question_positions(Base.metadata)
+Base.metadata.tables["question_sources"].c.source_type.comment = SOURCE_TYPE_COMMENT
+User.__table__.c.id.default = ColumnDefault(allocate_user_id)
+User.__table__.c.uid.default = ColumnDefault(copy_user_id)

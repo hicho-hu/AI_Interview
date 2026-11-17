@@ -20,9 +20,17 @@ INSTRUCTIONS = {
     "job": "仅根据 jd_text 结构化岗位职责、技能、经验和能力维度。保留原文事实。",
     "resume": "提取简历事实；summary 等不得引入原文没有的事实。evidence 必须是原文逐字片段。",
     "plan": "生成 config.question_count 道不同主问题，覆盖岗位能力。每题 jd_evidence 必须为 JD 原文子串。"
-    "结合可选简历真实经历，resume_job_matches 仅陈述有证据的关联。考虑难度、面试类型和语言。",
+    "优先围绕 recent_employers 最近两家公司展开职责、项目、个人贡献和技术权衡；这是初始题库而非总题数限制。"
+    "简历可能是本地提取的原文索引，请结合 resume_excerpt 核实时间与公司，不把项目客户当雇主。"
+    "无法确认最近两家公司时先询问；无工作经历则使用实习或项目，不编造。resume_job_matches 仅陈述有证据的关联。考虑难度、面试类型和语言。",
     "decision": "分析当前问题和回答，输出 FOLLOW_UP/NEXT_QUESTION/CLARIFY。"
-    "追问只深入一个缺口并提供 question，不要求编造业绩；优先覆盖岗位能力。",
+    "追问只深入一个缺口并提供 question，不要求编造业绩；优先围绕最近两家公司的经历覆盖岗位能力。"
+    "结合 career_overview 确认的任职经历及 time_budget 安排节奏：short_question=true 时只问一个可简短回答的问题，"
+    "剩余时间充裕时继续深入；不要因为初始题数已完成而结束。",
+    "question": "根据岗位、最近两家公司真实经历、career_overview 和已问问题，补充一道新的主问题。"
+    "不得重复 previous_questions 或编造任职经历，jd_evidence 必须是 jd_text 的逐字子串。"
+    "优先从最近两家公司尚未覆盖的项目、职责、个人行动、结果、权衡与协作中提问。"
+    "time_budget.short_question=true 时只问一个可在 suggested_answer_seconds 秒内回答的具体问题。",
     "report": "逐一点评所有 turns，reviews.turn_id 集合必须与 turns 完全一致。"
     "六个维度名称：岗位相关性、结构逻辑、专业深度、案例证据、问题解决、表达清晰度。"
     "评分衡量本次回答表现，不是对候选人真实能力的全面认证。逐维度判断是否有可评价信息，"

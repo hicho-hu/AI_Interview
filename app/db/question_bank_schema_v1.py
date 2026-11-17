@@ -1,0 +1,123 @@
+import sqlalchemy as sa
+
+
+def define(metadata):
+    opts = {
+        "mysql_engine": "InnoDB",
+        "mysql_charset": "utf8mb4",
+        "mysql_collate": "utf8mb4_0900_bin",
+    }
+    sa.Table(
+        "question_sources",
+        metadata,
+        sa.Column("id", sa.String(36), primary_key=True, comment="来源配置主键 ID"),
+        sa.Column("name", sa.String(200), nullable=False, comment="数据源名称"),
+        sa.Column(
+            "author_name", sa.String(200), nullable=False, comment="来源作者或组织名称；未知时填写来源机构"
+        ),
+        sa.Column("source_type", sa.String(16), nullable=False, comment="来源类型：GITHUB/RSS"),
+        sa.Column("source_url", sa.String(1000), nullable=False, comment="仓库或 RSS 地址"),
+        sa.Column(
+            "source_url_hash",
+            sa.String(64),
+            nullable=False,
+            unique=True,
+            comment="规范化来源 URL 的 SHA-256，用于唯一约束",
+        ),
+        sa.Column("owner", sa.String(100), comment="GitHub 仓库所有者"),
+        sa.Column("repo", sa.String(150), comment="GitHub 仓库名称"),
+        sa.Column("branch", sa.String(150), comment="GitHub 同步分支"),
+        sa.Column("include_json", sa.JSON(), nullable=False, comment="允许采集的目录和文件类型 JSON"),
+        sa.Column(
+            "permission_status",
+            sa.String(24),
+            nullable=False,
+            comment="许可状态：AUTHORIZED/OPEN_LICENSE/METADATA_ONLY/PENDING/RESTRICTED",
+        ),
+        sa.Column("license_type", sa.String(100), nullable=False, comment="许可证标识；未知时 UNKNOWN"),
+        sa.Column("commercial_allowed", sa.Boolean(), nullable=False, comment="是否允许商业用途"),
+        sa.Column("attribution_required", sa.Boolean(), nullable=False, comment="是否要求署名"),
+        sa.Column("enabled", sa.Boolean(), nullable=False, comment="是否启用定时采集"),
+        sa.Column("cursor_json", sa.JSON(), nullable=False, comment="增量游标：ETag、RSS GUID、文件 SHA 等"),
+        sa.Column("last_crawl_at", sa.DateTime(), comment="最近采集时间 UTC"),
+        sa.Column("last_crawl_status", sa.String(24), comment="最近任务状态"),
+        sa.Column("last_error", sa.String(500), comment="最近错误摘要"),
+        sa.Column("created_at", sa.DateTime(), nullable=False, comment="创建时间 UTC"),
+        sa.Column("updated_at", sa.DateTime(), nullable=False, comment="更新时间 UTC"),
+        comment="经许可登记的面试题采集来源与增量游标",
+        **opts,
+    )
+    sa.Table(
+        "question_items",
+        metadata,
+        sa.Column("id", sa.String(36), primary_key=True, comment="题目主键 ID"),
+        sa.Column("question_text", sa.Text(), nullable=False, comment="清洗后的题目正文"),
+        sa.Column("question_type", sa.String(80), nullable=False, comment="题型分类"),
+        sa.Column("job_families_json", sa.JSON(), nullable=False, comment="岗位族标签 JSON"),
+        sa.Column("skills_json", sa.JSON(), nullable=False, comment="技能标签 JSON"),
+        sa.Column(
+            "company_labels_json",
+            sa.JSON(),
+            nullable=False,
+            comment="公开面经关联公司标签 JSON；不代表企业官方确认",
+        ),
+        sa.Column("position_codes_json", sa.JSON(), nullable=False, comment="适用岗位编码 JSON"),
+        sa.Column("knowledge_points_json", sa.JSON(), nullable=False, comment="考察知识点 JSON"),
+        sa.Column("experience_min_years", sa.Integer(), comment="适用最低工作年限，单位年"),
+        sa.Column("experience_max_years", sa.Integer(), comment="适用最高工作年限，单位年"),
+        sa.Column("assessment_objective", sa.String(500), nullable=False, comment="考察目标"),
+        sa.Column("reference_answer", sa.Text(), comment="经审核的参考答案；未经审核时为空"),
+        sa.Column("scoring_criteria_json", sa.JSON(), nullable=False, comment="经审核的评分标准 JSON"),
+        sa.Column("frequency_score", sa.Integer(), nullable=False, comment="考察频率估计分值，0 至 100"),
+        sa.Column("language", sa.String(12), nullable=False, comment="题目语言"),
+        sa.Column("difficulty", sa.String(16), nullable=False, comment="难度：EASY/MEDIUM/HARD/UNKNOWN"),
+        sa.Column(
+            "normalized_hash", sa.String(64), nullable=False, unique=True, comment="规范化正文 SHA-256"
+        ),
+        sa.Column(
+            "source_id",
+            sa.String(36),
+            sa.ForeignKey("question_sources.id"),
+            nullable=False,
+            comment="来源配置 ID",
+        ),
+        sa.Column("source_url", sa.String(1500), nullable=False, comment="原始文件或条目链接"),
+        sa.Column("source_path", sa.String(1000), nullable=False, comment="仓库路径或 RSS GUID"),
+        sa.Column("source_revision", sa.String(100), comment="Git commit SHA 或更新时间"),
+        sa.Column("attribution", sa.String(300), nullable=False, comment="来源署名"),
+        sa.Column("license_type", sa.String(100), nullable=False, comment="入库时许可证快照"),
+        sa.Column("commercial_allowed", sa.Boolean(), nullable=False, comment="入库时商业许可快照"),
+        sa.Column("attribution_required", sa.Boolean(), nullable=False, comment="入库时署名要求快照"),
+        sa.Column("status", sa.String(16), nullable=False, comment="题目状态：ACTIVE/RESTRICTED/REJECTED"),
+        sa.Column(
+            "review_status", sa.String(16), nullable=False, comment="内容审核状态：PENDING/APPROVED/REJECTED"
+        ),
+        sa.Column("created_at", sa.DateTime(), nullable=False, comment="创建时间 UTC"),
+        sa.Column("updated_at", sa.DateTime(), nullable=False, comment="更新时间 UTC"),
+        sa.Index("ix_question_items_match", "status", "question_type", "difficulty"),
+        comment="经许可采集并经审核后用于模拟面试的题目及来源快照",
+        **opts,
+    )
+    sa.Table(
+        "question_crawl_runs",
+        metadata,
+        sa.Column("id", sa.String(36), primary_key=True, comment="采集运行记录主键 ID"),
+        sa.Column(
+            "source_id",
+            sa.String(36),
+            sa.ForeignKey("question_sources.id"),
+            nullable=False,
+            comment="来源配置 ID",
+        ),
+        sa.Column("trigger_type", sa.String(16), nullable=False, comment="触发方式：SCHEDULED/MANUAL"),
+        sa.Column("status", sa.String(16), nullable=False, comment="状态：RUNNING/SUCCEEDED/PARTIAL/FAILED"),
+        sa.Column("scanned_count", sa.Integer(), nullable=False, comment="扫描数，单位条"),
+        sa.Column("created_count", sa.Integer(), nullable=False, comment="新增题数，单位道"),
+        sa.Column("duplicate_count", sa.Integer(), nullable=False, comment="重复题数，单位道"),
+        sa.Column("failed_count", sa.Integer(), nullable=False, comment="失败数，单位条"),
+        sa.Column("error_summary", sa.String(1000), comment="失败原因摘要"),
+        sa.Column("started_at", sa.DateTime(), nullable=False, comment="开始时间 UTC"),
+        sa.Column("finished_at", sa.DateTime(), comment="结束时间 UTC"),
+        comment="定时或人工触发的题库采集运行记录与计数",
+        **opts,
+    )

@@ -84,6 +84,7 @@ class Answer(DTO):
     asset_ids: Optional[list[str]] = Field(None, min_length=1, max_length=3)
     client_duration_ms: Optional[int] = Field(None, ge=1, le=180000)
     live_transcript_id: Optional[str] = Field(None, max_length=36)
+    end_session: bool = False
 
     @model_validator(mode="after")
     def one_source(self):
@@ -131,6 +132,17 @@ class ResumeStructure(DTO):
     strengths: list[str] = Field(default_factory=list)
     responsibilities: list[str] = Field(default_factory=list)
     evidence: list[str] = Field(default_factory=list)
+    employment_history: list["Employment"] = Field(default_factory=list, max_length=30)
+    parse_source: Literal["local", "model"] = "model"
+
+
+class Employment(DTO):
+    company: Text = Field(max_length=200)
+    role: str = Field("", max_length=200)
+    start_date: Optional[str] = Field(None, max_length=7)
+    end_date: Optional[str] = Field(None, max_length=7)
+    is_current: bool = False
+    evidence: list[str] = Field(min_length=1, max_length=10)
 
 
 class Question(DTO):

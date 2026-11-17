@@ -58,7 +58,7 @@ Qwen-Audio-3.1-TTS-Flash 按输入/输出 Token 计费，因此使用 `TTS_INPUT
 `PROVIDER_MODE=http`，base URL **不含** `/v1`。需要实现以下服务端端点：
 
 ```
-POST /v1/job、/v1/resume、/v1/plan、/v1/decision、/v1/report、/v1/asr、/v1/tts
+POST /v1/job、/v1/plan、/v1/question、/v1/decision、/v1/report、/v1/asr、/v1/tts
 Authorization: Bearer <PROVIDER_API_KEY>
 {
   "model": "configured-model",
@@ -83,6 +83,8 @@ Authorization: Bearer <PROVIDER_API_KEY>
 ```
 
 `data` 对应 app/schemas/contracts.py 中结构。ASR 返回 text/confidence(可 null)/language/duration_ms；TTS 返回 audio_base64/mime_type（audio/mpeg）。
+简历上传直接在本服务提取文字并建立原文索引，不再调用 `/v1/resume`。原文和索引加密保存，面试规划与提问时再结合简历事实。`plan` 的 `config.question_count` 仅表示初始题库大小；时间充裕且题库耗尽时，调用 `question` 返回单个 `Question`，必须包含 JD 原文证据且不能重复已问问题。`time_budget` 提供剩余秒数、结束语预留时间和建议回答秒数，问题优先围绕最近两家公司展开。服务端决定是否结束，模型不能因初始题数已完成而提前终止。
+结束时返回 `closing_message`，语音/视频模式还会尽量生成独立的 `closing_audio`；结束语不创建评分轮次，不进入报告回答证据。回答的 `end_session=true` 表示保存该回答后由用户主动结束；未填写时保持正常的自适应提问。
 ASR 的 file_url 是短时签名地址，网关必须从其运行网络可达；同一 payload 的 object_key/mime_type 为辅助元数据。
 建议网关实现内容安全过滤和供应商级实际账单计价；禁止把原始供应商错误/密钥返回客户端。
 

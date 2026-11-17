@@ -1,20 +1,30 @@
 """Print reproducible MySQL bootstrap and existing-schema COMMENT SQL (no database writes)."""
 
 import argparse
+import io
 import json
 from pathlib import Path
 
 from alembic.config import Config
 from alembic.script import ScriptDirectory
+from sqlalchemy import MetaData, String, literal
 from sqlalchemy.dialects import mysql
 from sqlalchemy.schema import AddConstraint, CreateIndex, CreateTable
 
+from alembic import command
 from app.db.models import Base
+from app.db.question_bank_schema_v1 import define as define_question_bank
+from app.db.question_catalog_data_v1 import company_rows, position_rows
 from app.db.schema_docs_v1 import baseline_table, comment_alter_statements
+from app.db.user_uid_schema_v1 import seed_statement
 
 ROOT = Path(__file__).resolve().parents[1]
 COMMENTS_BASE = "f4c8a1d2e903"
 COMMENTS_HEAD = "3b9e7c2a4106"
+
+
+def normalize_sql(value):
+    return "\n".join(line.rstrip() for line in value.splitlines()).rstrip() + "\n"
 
 
 def render_bootstrap_sql():
@@ -42,7 +52,25 @@ def render_bootstrap_sql():
     ]
     for constraint in sorted(deferred, key=lambda item: item.name):
         collect(AddConstraint(constraint))
+    for name, rows in (("interview_companies", company_rows()), ("interview_positions", position_rows())):
+        for row in rows:
+            values = {
+                key: literal(json.dumps(value, ensure_ascii=False), String())
+                if isinstance(value, list)
+                else value
+                for key, value in row.items()
+            }
+            statements.append(
+                str(
+                    Base.metadata.tables[name]
+                    .insert()
+                    .values(**values)
+                    .compile(dialect=dialect, compile_kwargs={"literal_binds": True})
+                )
+                + ";"
+            )
     head = ScriptDirectory.from_config(Config(str(ROOT / "alembic.ini"))).get_current_head()
+    statements.append(seed_statement() + ";")
     statements.append(f"INSERT INTO alembic_version (version_num) VALUES ('{head}');")
     header = f"""-- AI 模拟面试服务：MySQL 8.4 全新建库 SQL（含中文表注释和全部字段注释）
 -- 当前结构对应 Alembic 版本 {head}，包含 {len(Base.metadata.tables)} 张业务表和 1 张迁移版本表。
@@ -52,6 +80,58 @@ def render_bootstrap_sql():
 -- 本文件由 scripts/export_schema_sql.py 生成；MySQL DDL 会隐式提交。
 """
     return header + "\nSET NAMES utf8mb4;\n\n" + "\n\n".join(statements) + "\n"
+
+
+def render_user_uids_sql():
+    output = io.StringIO()
+    config = Config(str(ROOT / "alembic.ini"), output_buffer=output)
+    config.attributes["database_url"] = "mysql+pymysql://placeholder:placeholder@localhost/placeholder"
+    command.upgrade(config, "e913c5ab7d20:f5a9d2c71304", sql=True)
+    return normalize_sql(
+        "-- 公开用户数字UID增量迁移：e913c5ab7d20 -> f5a9d2c71304。\n"
+        "-- 停止 API / Worker / Beat 后执行；MySQL DDL 会隐式提交。\n"
+        "-- 已有用户按 created_at、id 分配10000000起的UID；保留原主键、外键、令牌和文件路径。\n"
+        "-- 与 alembic upgrade head 选择一种；执行一次，不用于已有UID结构。\n"
+        "SET NAMES utf8mb4;\n\n" + output.getvalue()
+    )
+
+
+def render_numeric_user_keys_sql():
+    output = io.StringIO()
+    config = Config(str(ROOT / "alembic.ini"), output_buffer=output)
+    config.attributes["database_url"] = "mysql+pymysql://placeholder:placeholder@localhost/placeholder"
+    command.upgrade(config, "f5a9d2c71304:g6b0e3d82415", sql=True)
+    return normalize_sql(
+        "-- 用户主键及20处用户外键改为BIGINT：f5a9d2c71304 -> g6b0e3d82415。\n"
+        "-- 必须先停止 API / Worker / Beat 并备份数据库；MySQL DDL 会隐式提交。\n"
+        "-- users.id沿用已分配的uid，旧UUID仅保存在user_id_aliases兼容映射中。\n"
+        "-- 原文件路径及加密内容保持不变；捕获并恢复现有外键名称及删除/更新规则。\n"
+        "-- 与 alembic upgrade head 选择一种；执行一次，勿用于已迁移结构。\n"
+        "SET NAMES utf8mb4;\n\n" + output.getvalue()
+    )
+
+
+def render_question_bank_sql():
+    """Render the additive DDL for the governed question-bank tables."""
+    statements = []
+    dialect = mysql.dialect()
+    metadata = MetaData()
+    define_question_bank(metadata)
+    for name in ("question_sources", "question_items", "question_crawl_runs"):
+        table = metadata.tables[name]
+        statements.append(str(CreateTable(table).compile(dialect=dialect)).strip() + ";")
+        for index in sorted(table.indexes, key=lambda item: item.name):
+            statements.append(str(CreateIndex(index).compile(dialect=dialect)).strip() + ";")
+    statements.append(
+        "UPDATE alembic_version SET version_num='h7c1e9f03526' WHERE version_num='g6b0e3d82415';"
+    )
+    return normalize_sql(
+        "-- 合规面试题库增量 SQL：g6b0e3d82415 -> h7c1e9f03526。\n"
+        "-- 仅新增来源、题目和采集运行表；执行前停止 API / Worker / Beat。\n"
+        "-- 与 alembic upgrade head 选择一种执行；MySQL DDL 会隐式提交。\n"
+        "-- 题目需许可登记且人工审核通过后才会进入候选人面试。\n"
+        "SET NAMES utf8mb4;\n\n" + "\n\n".join(statements) + "\n"
+    )
 
 
 def render_comments_sql(connection=None):
@@ -71,10 +151,35 @@ def render_comments_sql(connection=None):
     return header + "\nSET NAMES utf8mb4;\n\n" + "\n\n".join(statements) + "\n"
 
 
+def render_question_catalog_sql():
+    output = io.StringIO()
+    config = Config(str(ROOT / "alembic.ini"), output_buffer=output)
+    config.attributes["database_url"] = "mysql+pymysql://placeholder:placeholder@localhost/placeholder"
+    command.upgrade(config, "h7c1e9f03526:i8d2f0a14637", sql=True)
+    return normalize_sql(
+        "-- 2026-11-18 公司、岗位与题库关联增量 SQL：h7c1e9f03526 -> i8d2f0a14637。\n"
+        "-- 新增公司表、岗位表、题目公司/岗位关联表及公司来源索引；初始化7家公司与岗位分类。\n"
+        "-- 先停止API/Worker/Beat并备份；与alembic upgrade head二选一，执行一次。\n"
+        "-- 迁移后执行 python -m scripts.setup_question_catalog 补齐已有题目岗位关联并登记来源。\n"
+        "SET NAMES utf8mb4;\n\n" + output.getvalue()
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--kind", choices=["bootstrap", "comments"], default="bootstrap")
-    parser.add_argument("--json", action="store_true", help="Print both artifacts as one JSON object")
+    parser.add_argument(
+        "--kind",
+        choices=[
+            "bootstrap",
+            "comments",
+            "user-uids",
+            "numeric-user-keys",
+            "question-bank",
+            "question-catalog",
+        ],
+        default="bootstrap",
+    )
+    parser.add_argument("--json", action="store_true", help="Print all artifacts as one JSON object")
     parser.add_argument(
         "--live-schema", action="store_true", help="Read .env database definitions without updating it"
     )
@@ -91,7 +196,14 @@ def main():
             db.engine.dispose()
     else:
         comments = render_comments_sql()
-    artifacts = {"bootstrap": render_bootstrap_sql(), "comments": comments}
+    artifacts = {
+        "bootstrap": render_bootstrap_sql(),
+        "comments": comments,
+        "user-uids": render_user_uids_sql(),
+        "numeric-user-keys": render_numeric_user_keys_sql(),
+        "question-bank": render_question_bank_sql(),
+        "question-catalog": render_question_catalog_sql(),
+    }
     print(
         json.dumps(artifacts, ensure_ascii=False) if args.json else artifacts[args.kind],
         end="\n" if args.json else "",

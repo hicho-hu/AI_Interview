@@ -7,6 +7,7 @@ from app.db.models import Interview, InterviewPlan, JobProfile, MediaAsset, Repo
 from app.db.repository import owned
 from app.modules.billing.service import BillingService
 from app.modules.identity.service import IdentityService
+from app.modules.interview.closing import ClosingService
 from app.modules.media.service import MediaService, aware
 from app.modules.shared import Service
 
@@ -104,6 +105,7 @@ class InterviewService(Service):
             "report_task_id": row.report_task_id,
             "failure_code": row.failure_code,
             "conversation_features": self.conversation_features(row),
+            **ClosingService(self.rt, self.db, self.uid, self.rid).view(row),
         }
 
     def turn_view(self, turn):
@@ -165,7 +167,9 @@ class InterviewService(Service):
         def submit_once():
             require(row.status == "IN_PROGRESS", "INTERVIEW_INVALID_STATE", "面试未进行中", 409)
             require(
-                self.elapsed(row) < row.config_json["duration_minutes"] * 60,
+                self.elapsed(row)
+                < row.config_json["duration_minutes"] * 60
+                + (15 if data.end_session and (data.asset_id or data.asset_ids) else 0),
                 "INTERVIEW_TIME_EXPIRED",
                 "面试时长已到，请结束并生成报告",
                 409,
@@ -214,21 +218,30 @@ class InterviewService(Service):
             task = self.task(
                 "PROCESS_ANSWER",
                 turn.id,
-                {"asset_ids": data.asset_ids or ([data.asset_id] if data.asset_id else [])},
+                {
+                    "asset_ids": data.asset_ids or ([data.asset_id] if data.asset_id else []),
+                    "end_session": data.end_session,
+                },
             )
             turn.task_id = task.id
             row.updated_at = utcnow()  # force version CAS for concurrent submit/finish
             self.audit("ANSWER_SUBMITTED", turn.id)
             return {"task_id": task.id, "processing_status": "SUBMITTED"}
 
-        return self.idem(f"answer:{turn_id}", key, data.model_dump(), submit_once)
+        # Preserve hashes for answers submitted before the optional field existed.
+        payload = data.model_dump() if data.end_session else data.model_dump(exclude={"end_session"})
+        return self.idem(f"answer:{turn_id}", key, payload, submit_once)
 
     def finish(self, row, reason, key):
         return self.idem(f"finish:{row.id}", key, {"reason": reason}, lambda: self.schedule_report(row))
 
     def schedule_report(self, row):
         if row.status in ("FINISHING", "COMPLETED", "REPORT_FAILED") and row.report_task_id:
-            return {"task_id": row.report_task_id, "report_status": row.status}
+            return {
+                "task_id": row.report_task_id,
+                "report_status": row.status,
+                **ClosingService(self.rt, self.db, self.uid, self.rid).view(row),
+            }
         require(row.status in ("IN_PROGRESS", "PAUSED"), "INTERVIEW_INVALID_STATE", "面试不可结束", 409)
         turns = self.turns(row)
         require(
@@ -245,7 +258,11 @@ class InterviewService(Service):
         snapshot = self.snapshot(turns)
         row.report_task_id = self.task("GENERATE_REPORT", row.id, {"turns": snapshot}).id
         self.audit("INTERVIEW_FINISHED", row.id)
-        return {"task_id": row.report_task_id, "report_status": row.status}
+        return {
+            "task_id": row.report_task_id,
+            "report_status": row.status,
+            **ClosingService(self.rt, self.db, self.uid, self.rid).ensure(row),
+        }
 
     def snapshot(self, turns):
         return [

@@ -186,6 +186,7 @@ def test_failed_transcription_retries_existing_answer_with_qwen(client, monkeypa
     data(client.post(task_path + "/retry", headers=headers))
     assert data(client.get(task_path, headers=headers))["status"] == "SUCCEEDED"
     assert data(client.get(path + "/turns", headers=headers))["items"][0]["transcript"] == ANSWER
+    data(client.post(path + "/finish", headers={**headers, "Idempotency-Key": "finish"}, json={"reason": "USER"}))
     assert data(client.get(path + "/report", headers=headers))["status"] == "COMPLETED"
     completed_calls = len(calls)
     repeated = data(client.post(task_path + "/retry", headers=headers), 202)

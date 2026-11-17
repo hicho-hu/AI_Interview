@@ -20,6 +20,7 @@ from app.db.admin_models import (
 )
 from app.db.admin_repository import fields, interview_list, listing, mask
 from app.db.models import AICallLog, Consent, Interview, JobProfile, MediaAsset, Order, Report, Usage, User
+from app.db.user_repository import canonical_cached_response, find_user
 from app.modules.admin.auth import AdminAuth, create_admin
 from app.modules.admin.security import permits
 from app.modules.billing.service import BillingService, credit_balances
@@ -44,7 +45,7 @@ class AdminService(Service):
         require(permits(self.admin, permission), "ADMIN_FORBIDDEN", "当前角色没有该操作权限", 403)
 
     def get(self, model, entity_id):
-        row = self.db.get(model, entity_id)
+        row = find_user(self.db, entity_id) if model is User else self.db.get(model, entity_id)
         require(row, "RESOURCE_NOT_FOUND", "资源不存在", 404)
         return row
 
@@ -62,7 +63,9 @@ class AdminService(Service):
         )
         if row:
             require(row.request_hash == digest, "IDEMPOTENCY_CONFLICT", "幂等键已用于不同请求", 409)
-            return self.decrypt_json(row.response_encrypted)
+            return canonical_cached_response(
+                self.db, self.decrypt_json(row.response_encrypted), scope.startswith("user:status:")
+            )
         result = operation()
         self.db.add(
             AdminIdempotency(
@@ -78,10 +81,12 @@ class AdminService(Service):
 
     def user_detail(self, uid):
         row = self.get(User, uid)
+        uid = row.id
         self.audit("USER_VIEW", uid)
         consents = self.db.scalars(select(Consent).where(Consent.user_id == uid)).all()
         return {
             **fields(row, "id status credits created_at"),
+            "uid": str(row.uid),
             **credit_balances(self.db, row),
             "nickname": mask(row.nickname),
             "consents": [fields(c, "id consent_type policy_version revoked_at created_at") for c in consents],
@@ -99,12 +104,14 @@ class AdminService(Service):
 
     def user_status(self, uid, data):
         row = self.get(User, uid)
+        uid = row.id
         require(row.status in ("ACTIVE", "FROZEN"), "USER_INVALID_STATE", "账号不可变更", 409)
         row.status = data.status
         self.audit("USER_" + data.status, uid, data.reason)
-        return {"id": uid, "status": row.status}
+        return {"id": uid, "uid": str(row.uid), "status": row.status}
 
     def grant(self, uid, data):
+        uid = self.get(User, uid).id
         billing = BillingService(self.rt, self.db, uid)
         user = billing.lock_user()
         require(user and user.status == "ACTIVE", "USER_INVALID_STATE", "仅能给正常账号补发权益", 409)
@@ -119,6 +126,7 @@ class AdminService(Service):
         return {
             "id": entry.id,
             "user_id": uid,
+            "user_uid": str(user.uid),
             "quantity": data.quantity,
             "mode": data.mode,
             **credit_balances(self.db, user),
@@ -153,6 +161,7 @@ class AdminService(Service):
                 row, "id user_id mode status current_turn_no started_at ended_at created_at failure_code"
             ),
             "job_title": self.get(JobProfile, row.job_profile_id).job_title,
+            "user_uid": str(self.get(User, row.user_id).uid),
             "config": row.config_json,
             "report": fields(report, "id overall_score report_version model_name") if report else None,
             "media": [fields(m, "id media_type turn_id status duration_ms expires_at") for m in assets],
@@ -353,8 +362,7 @@ class AdminService(Service):
         require(order, "RESOURCE_NOT_FOUND", "订单不存在", 404)
         require(order.status == "PAID", "REFUND_INVALID_STATE", "仅已支付订单可退款", 409)
         require(
-            (order.provider_trade_no or "").startswith("dev:")
-            and self.rt.settings.mock_payment_enabled,
+            (order.provider_trade_no or "").startswith("dev:") and self.rt.settings.mock_payment_enabled,
             "REFUND_ADAPTER_NOT_CONFIGURED",
             "真实渠道退款适配器尚未配置",
             503,

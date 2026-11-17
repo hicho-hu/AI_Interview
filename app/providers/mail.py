@@ -17,10 +17,10 @@ def deliver_code(settings, email, code, purpose):
     message = EmailMessage()
     message["From"] = settings.smtp_from
     message["To"] = email
-    message["Subject"] = "面试序章 · 邮箱验证码"
+    message["Subject"] = "AI面试官 · 邮箱验证码"
     label = {"REGISTER": "注册", "RESET_PASSWORD": "重置密码", "BIND_EMAIL": "绑定或换绑邮箱"}[purpose]
     message.set_content(
-        f"你正在{label}，验证码为 {code}，10 分钟内有效。请勿将验证码提供给他人。如非本人操作，请忽略此邮件。"
+        f"你正在使用AI面试官进行{label}，验证码为 {code}，10 分钟内有效。请勿将验证码提供给他人。如非本人操作，请忽略此邮件。"
     )
     try:
         connection = (

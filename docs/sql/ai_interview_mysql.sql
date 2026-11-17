@@ -1,5 +1,5 @@
 -- AI 模拟面试服务：MySQL 8.4 全新建库 SQL（含中文表注释和全部字段注释）
--- 当前结构对应 Alembic 版本 e913c5ab7d20，包含 40 张业务表和 1 张迁移版本表。
+-- 当前结构对应 Alembic 版本 i8d2f0a14637，包含 50 张业务表和 1 张迁移版本表。
 -- 仅在空数据库中执行；已有数据库请使用 alembic upgrade head；不要直接执行本建库 SQL。
 -- 不包含业务数据或凭证；ID、状态及时间等 ORM 客户端默认值由应用写入。
 -- 示例：mysql --default-character-set=utf8mb4 -h 127.0.0.1 -u root AI_Interview < docs/sql/ai_interview_mysql.sql
@@ -30,6 +30,39 @@ CREATE TABLE admin_users (
 
 CREATE INDEX ix_admin_users_created_at ON admin_users (created_at);
 
+CREATE TABLE interview_companies (
+    id VARCHAR(36) NOT NULL COMMENT '公司信息主键 ID',
+    code VARCHAR(40) NOT NULL COMMENT '稳定公司编码，例如 ALIBABA/TENCENT/BYTEDANCE',
+    name VARCHAR(100) NOT NULL COMMENT '公司展示名称，例如阿里巴巴、腾讯',
+    full_name VARCHAR(200) NOT NULL COMMENT '公司或集团全称；用于题库展示，不表示法定主体认定',
+    aliases_json JSON NOT NULL COMMENT '公司及品牌检索别名 JSON；品牌关系仅供检索',
+    website_url VARCHAR(1000) NOT NULL COMMENT '公司官网 HTTPS 地址',
+    logo_url VARCHAR(1000) COMMENT '公司标志图片 HTTPS 地址；未配置时为空',
+    industry VARCHAR(100) NOT NULL COMMENT '公司业务领域展示分类',
+    description TEXT NOT NULL COMMENT '公司简介，供前端公司题库页面展示',
+    status VARCHAR(16) NOT NULL COMMENT '展示状态：ACTIVE=可展示，HIDDEN=隐藏',
+    sort_order INTEGER NOT NULL COMMENT '前端展示排序值，数值越小越靠前',
+    created_at DATETIME(6) NOT NULL COMMENT '创建时间 UTC，精度微秒',
+    updated_at DATETIME(6) NOT NULL COMMENT '更新时间 UTC，精度微秒',
+    PRIMARY KEY (id),
+    UNIQUE (code),
+    UNIQUE (name)
+)ENGINE=InnoDB CHARSET=utf8mb4 COMMENT='公司基础信息与品牌别名；供公司题库和前端展示' COLLATE utf8mb4_0900_bin;
+
+CREATE TABLE interview_positions (
+    id VARCHAR(36) NOT NULL COMMENT '岗位分类主键 ID',
+    code VARCHAR(40) NOT NULL COMMENT '稳定岗位编码，例如 JAVA_BACKEND/FRONTEND/AI_APPLICATION；GENERAL为通用沟通题',
+    name VARCHAR(100) NOT NULL COMMENT '招聘岗位展示名称',
+    family VARCHAR(32) NOT NULL COMMENT '岗位族：BACKEND/FRONTEND/TEST/AI/SRE/CPP/GENERAL',
+    description VARCHAR(500) NOT NULL COMMENT '岗位分类说明与题目适用范围',
+    status VARCHAR(16) NOT NULL COMMENT '岗位状态：ACTIVE=启用，HIDDEN=停用',
+    sort_order INTEGER NOT NULL COMMENT '前端排序值，数值越小越靠前',
+    created_at DATETIME(6) NOT NULL COMMENT '创建时间 UTC，精度微秒',
+    updated_at DATETIME(6) NOT NULL COMMENT '更新时间 UTC，精度微秒',
+    PRIMARY KEY (id),
+    UNIQUE (code)
+)ENGINE=InnoDB CHARSET=utf8mb4 COMMENT='招聘岗位分类；模拟面试按岗位关联先过滤技术题' COLLATE utf8mb4_0900_bin;
+
 CREATE TABLE payment_channel_configs (
     id VARCHAR(36) NOT NULL COMMENT '记录唯一标识（UUID）',
     created_at DATETIME(6) NOT NULL COMMENT '创建时间（UTC）',
@@ -45,6 +78,32 @@ CREATE TABLE payment_channel_configs (
 
 CREATE INDEX ix_payment_channel_configs_created_at ON payment_channel_configs (created_at);
 
+CREATE TABLE question_sources (
+    id VARCHAR(36) NOT NULL COMMENT '来源配置主键 ID',
+    name VARCHAR(200) NOT NULL COMMENT '数据源名称',
+    author_name VARCHAR(200) NOT NULL COMMENT '来源作者或组织名称；未知时填写来源机构',
+    source_type VARCHAR(16) NOT NULL COMMENT '来源类型：GITHUB=GitHub仓库，RSS=授权订阅，WEB=公开页面元数据目录',
+    source_url VARCHAR(1000) NOT NULL COMMENT '仓库或 RSS 地址',
+    source_url_hash VARCHAR(64) NOT NULL COMMENT '规范化来源 URL 的 SHA-256，用于唯一约束',
+    owner VARCHAR(100) COMMENT 'GitHub 仓库所有者',
+    repo VARCHAR(150) COMMENT 'GitHub 仓库名称',
+    branch VARCHAR(150) COMMENT 'GitHub 同步分支',
+    include_json JSON NOT NULL COMMENT '允许采集的目录和文件类型 JSON',
+    permission_status VARCHAR(24) NOT NULL COMMENT '许可状态：AUTHORIZED/OPEN_LICENSE/METADATA_ONLY/PENDING/RESTRICTED',
+    license_type VARCHAR(100) NOT NULL COMMENT '许可证标识；未知时 UNKNOWN',
+    commercial_allowed BOOL NOT NULL COMMENT '是否允许商业用途',
+    attribution_required BOOL NOT NULL COMMENT '是否要求署名',
+    enabled BOOL NOT NULL COMMENT '是否启用定时采集',
+    cursor_json JSON NOT NULL COMMENT '增量游标：ETag、RSS GUID、文件 SHA 等',
+    last_crawl_at DATETIME COMMENT '最近采集时间 UTC',
+    last_crawl_status VARCHAR(24) COMMENT '最近任务状态',
+    last_error VARCHAR(500) COMMENT '最近错误摘要',
+    created_at DATETIME NOT NULL COMMENT '创建时间 UTC',
+    updated_at DATETIME NOT NULL COMMENT '更新时间 UTC',
+    PRIMARY KEY (id),
+    UNIQUE (source_url_hash)
+)ENGINE=InnoDB CHARSET=utf8mb4 COMMENT='经许可登记的面试题采集来源与增量游标' COLLATE utf8mb4_0900_bin;
+
 CREATE TABLE revoked_tokens (
     jti VARCHAR(36) NOT NULL COMMENT '被撤销 JWT 的唯一标识，用于拦截该令牌',
     expires_at DATETIME(6) NOT NULL COMMENT '原登录令牌的到期时间（UTC），到期后可清理撤销记录',
@@ -57,17 +116,27 @@ CREATE TABLE revoked_tokens (
 
 CREATE INDEX ix_revoked_tokens_expires_at ON revoked_tokens (expires_at);
 
+CREATE TABLE user_uid_sequences (
+    name VARCHAR(32) NOT NULL COMMENT '编号序列名称；users=公开用户UID序列',
+    next_uid BIGINT NOT NULL COMMENT '下一次分配的公开用户UID，初始10000000；与用户创建在同一事务中递增',
+    PRIMARY KEY (name)
+)ENGINE=InnoDB CHARSET=utf8mb4 COMMENT='公开用户UID分配序列；数据库行锁保证多进程并发注册不重复，不依赖Redis' COLLATE utf8mb4_0900_bin;
+
 CREATE TABLE users (
     openid_hash VARCHAR(64) NOT NULL COMMENT '登录身份的 HMAC-SHA256 哈希，不保存明文微信 OpenID',
     nickname VARCHAR(80) NOT NULL COMMENT '用户显示昵称',
     status VARCHAR(24) NOT NULL COMMENT '账号状态：ACTIVE=正常，FROZEN=冻结，DELETING=删除中，DELETED=已删除',
     credits INTEGER NOT NULL COMMENT '当前可用面试次数；创建面试时扣减预占，未消费释放时归还',
-    id VARCHAR(36) NOT NULL COMMENT '记录唯一标识（UUID，由应用生成）',
+    id BIGINT NOT NULL COMMENT '用户数字主键：从10000000开始递增，与users.uid一致；关联业务表的用户归属',
     created_at DATETIME(6) NOT NULL COMMENT '记录创建时间（UTC，精确到微秒，由应用写入）',
     updated_at DATETIME(6) NOT NULL COMMENT '记录最近更新时间（UTC，由应用在修改记录时刷新）',
+    uid BIGINT NOT NULL COMMENT '用户数字编号：与users.id相同，从10000000开始递增，唯一且不复用',
     PRIMARY KEY (id),
-    UNIQUE (openid_hash)
+    UNIQUE (openid_hash),
+    CONSTRAINT ck_users_id_matches_uid CHECK (id = uid)
 )ENGINE=InnoDB CHARSET=utf8mb4 COMMENT='用户账号、昵称、账号状态及剩余面试额度' COLLATE utf8mb4_0900_bin;
+
+CREATE UNIQUE INDEX ux_users_uid ON users (uid);
 
 CREATE TABLE admin_approval_requests (
     id VARCHAR(36) NOT NULL COMMENT '记录唯一标识（UUID）',
@@ -137,7 +206,7 @@ CREATE TABLE admin_sessions (
 CREATE INDEX ix_admin_sessions_created_at ON admin_sessions (created_at);
 
 CREATE TABLE audit_logs (
-    user_id VARCHAR(36) NOT NULL COMMENT '所属用户 ID，关联 users.id，用于数据归属校验',
+    user_id BIGINT NOT NULL COMMENT '所属用户 ID，关联 users.id，用于数据归属校验；BIGINT数字编号，关联users.id',
     action VARCHAR(60) NOT NULL COMMENT '操作标识，例如授权、创建面试、提交回答、删除数据等审计事件',
     resource_id VARCHAR(120) NOT NULL COMMENT '操作涉及的资源标识；通常为业务记录 ID，也可为授权类型',
     request_id VARCHAR(80) COMMENT '本次操作的 HTTP 请求追踪 ID',
@@ -154,7 +223,7 @@ CREATE TABLE email_challenges (
     id VARCHAR(36) NOT NULL COMMENT '记录唯一标识（UUID）',
     created_at DATETIME(6) NOT NULL COMMENT '创建时间（UTC）',
     updated_at DATETIME(6) NOT NULL COMMENT '最后变更时间（UTC）',
-    user_id VARCHAR(36) COMMENT '绑定邮箱的操作用户 ID；注册或找回密码时为空',
+    user_id BIGINT COMMENT '绑定邮箱的操作用户 ID；注册或找回密码时为空；BIGINT数字编号，关联users.id',
     email_hash VARCHAR(64) NOT NULL COMMENT '验证码目标邮箱 HMAC',
     purpose VARCHAR(24) NOT NULL COMMENT '用途：REGISTER/RESET_PASSWORD/BIND_EMAIL',
     code_hash VARCHAR(64) NOT NULL COMMENT '验证码 HMAC，不保存或记录明文验证码',
@@ -165,7 +234,7 @@ CREATE TABLE email_challenges (
 )ENGINE=InnoDB CHARSET=utf8mb4 COMMENT='邮箱验证码挑战，限定用途、收件人、有效期和一次性消费' COLLATE utf8mb4_0900_bin;
 
 CREATE TABLE idempotency_records (
-    user_id VARCHAR(36) NOT NULL COMMENT '所属用户 ID，关联 users.id，用于数据归属校验',
+    user_id BIGINT NOT NULL COMMENT '所属用户 ID，关联 users.id，用于数据归属校验；BIGINT数字编号，关联users.id',
     scope VARCHAR(200) NOT NULL COMMENT '幂等操作范围，区分创建面试、提交回答、结束、订单等操作',
     `key` VARCHAR(120) NOT NULL COMMENT '客户端 Idempotency-Key；与 user_id、scope 组合唯一，区分大小写',
     request_hash VARCHAR(64) NOT NULL COMMENT '规范化请求内容的 SHA-256 摘要，识别同键不同请求',
@@ -180,7 +249,7 @@ CREATE TABLE idempotency_records (
 
 CREATE TABLE interview_credit_balances (
     id VARCHAR(36) NOT NULL COMMENT '分类权益余额记录 ID（UUID）',
-    user_id VARCHAR(36) NOT NULL COMMENT '权益所属用户 ID，关联 users.id',
+    user_id BIGINT NOT NULL COMMENT '权益所属用户 ID，关联 users.id；BIGINT数字编号，关联users.id',
     mode VARCHAR(16) NOT NULL COMMENT '面试类型：TEXT=文字、VOICE=语音、VIDEO=视频',
     remaining INTEGER NOT NULL COMMENT '该类型可用次数，单位次；不含已预占次数和历史通用次数' DEFAULT '0',
     created_at DATETIME(6) NOT NULL COMMENT '创建时间（UTC）',
@@ -195,7 +264,7 @@ CREATE TABLE invitation_codes (
     id VARCHAR(36) NOT NULL COMMENT '记录唯一标识（UUID）',
     created_at DATETIME(6) NOT NULL COMMENT '创建时间（UTC）',
     updated_at DATETIME(6) NOT NULL COMMENT '最后变更时间（UTC）',
-    user_id VARCHAR(36) NOT NULL COMMENT '邀请人用户 ID',
+    user_id BIGINT NOT NULL COMMENT '邀请人用户 ID；BIGINT数字编号，关联users.id',
     code VARCHAR(24) NOT NULL COMMENT '公开邀请码，大小写规范化',
     PRIMARY KEY (id),
     UNIQUE (user_id),
@@ -219,7 +288,7 @@ CREATE TABLE invitation_configs (
 )ENGINE=InnoDB CHARSET=utf8mb4 COMMENT='邀请活动配置版本；新版本仅影响之后验证邮箱并注册的用户' COLLATE utf8mb4_0900_bin;
 
 CREATE TABLE job_profiles (
-    user_id VARCHAR(36) NOT NULL COMMENT '所属用户 ID，关联 users.id，用于数据归属校验',
+    user_id BIGINT NOT NULL COMMENT '所属用户 ID，关联 users.id，用于数据归属校验；BIGINT数字编号，关联users.id',
     job_title VARCHAR(120) NOT NULL COMMENT '目标招聘岗位名称，例如 Python 后端工程师',
     seniority VARCHAR(30) NOT NULL COMMENT '岗位级别：JUNIOR=初级，MIDDLE=中级，SENIOR=高级，EXPERT=专家',
     jd_encrypted LONGTEXT NOT NULL COMMENT '加密保存的招聘岗位描述 JD 原文',
@@ -236,7 +305,7 @@ CREATE TABLE job_profiles (
 CREATE INDEX ix_job_profiles_user_id ON job_profiles (user_id);
 
 CREATE TABLE orders (
-    user_id VARCHAR(36) NOT NULL COMMENT '所属用户 ID，关联 users.id，用于数据归属校验',
+    user_id BIGINT NOT NULL COMMENT '所属用户 ID，关联 users.id，用于数据归属校验；BIGINT数字编号，关联users.id',
     product_code VARCHAR(40) NOT NULL COMMENT '产品编码：SINGLE=单次，PACK_10=10 次套餐，MONTHLY=20 次月度额度包',
     amount_minor INTEGER NOT NULL COMMENT '订单应付金额，单位人民币分',
     credits INTEGER NOT NULL COMMENT '订单支付成功后发放的面试次数',
@@ -256,7 +325,7 @@ CREATE TABLE orders (
 CREATE INDEX ix_orders_user_id ON orders (user_id);
 
 CREATE TABLE outbox_events (
-    user_id VARCHAR(36) NOT NULL COMMENT '所属用户 ID，关联 users.id，用于数据归属校验',
+    user_id BIGINT NOT NULL COMMENT '所属用户 ID，关联 users.id，用于数据归属校验；BIGINT数字编号，关联users.id',
     event_type VARCHAR(40) NOT NULL COMMENT '任务类型，例如 PARSE_JOB、PARSE_RESUME、PREPARE_INTERVIEW、PROCESS_ANSWER、GENERATE_REPORT、DELETE_MEDIA、DELETE_USER',
     aggregate_id VARCHAR(36) NOT NULL COMMENT '本任务操作的业务对象 ID，具体含义由 event_type 决定',
     payload_encrypted LONGTEXT COMMENT '加密任务输入 JSON，例如回答分段资产列表或报告冻结快照',
@@ -320,6 +389,59 @@ CREATE TABLE promotion_links (
     FOREIGN KEY(created_by) REFERENCES admin_users (id)
 )ENGINE=InnoDB CHARSET=utf8mb4 COMMENT='管理后台创建的分佣推广链接及佣金配置' COLLATE utf8mb4_0900_bin;
 
+CREATE TABLE question_crawl_runs (
+    id VARCHAR(36) NOT NULL COMMENT '采集运行记录主键 ID',
+    source_id VARCHAR(36) NOT NULL COMMENT '来源配置 ID',
+    trigger_type VARCHAR(16) NOT NULL COMMENT '触发方式：SCHEDULED/MANUAL',
+    status VARCHAR(16) NOT NULL COMMENT '状态：RUNNING/SUCCEEDED/PARTIAL/FAILED',
+    scanned_count INTEGER NOT NULL COMMENT '扫描数，单位条',
+    created_count INTEGER NOT NULL COMMENT '新增题数，单位道',
+    duplicate_count INTEGER NOT NULL COMMENT '重复题数，单位道',
+    failed_count INTEGER NOT NULL COMMENT '失败数，单位条',
+    error_summary VARCHAR(1000) COMMENT '失败原因摘要',
+    started_at DATETIME NOT NULL COMMENT '开始时间 UTC',
+    finished_at DATETIME COMMENT '结束时间 UTC',
+    PRIMARY KEY (id),
+    FOREIGN KEY(source_id) REFERENCES question_sources (id)
+)ENGINE=InnoDB CHARSET=utf8mb4 COMMENT='定时或人工触发的题库采集运行记录与计数' COLLATE utf8mb4_0900_bin;
+
+CREATE TABLE question_items (
+    id VARCHAR(36) NOT NULL COMMENT '题目主键 ID',
+    question_text TEXT NOT NULL COMMENT '清洗后的题目正文',
+    question_type VARCHAR(80) NOT NULL COMMENT '题型分类',
+    job_families_json JSON NOT NULL COMMENT '岗位族标签 JSON',
+    skills_json JSON NOT NULL COMMENT '技能标签 JSON',
+    company_labels_json JSON NOT NULL COMMENT '公开面经关联公司标签 JSON；不代表企业官方确认',
+    position_codes_json JSON NOT NULL COMMENT '适用岗位编码 JSON',
+    knowledge_points_json JSON NOT NULL COMMENT '考察知识点 JSON',
+    experience_min_years INTEGER COMMENT '适用最低工作年限，单位年',
+    experience_max_years INTEGER COMMENT '适用最高工作年限，单位年',
+    assessment_objective VARCHAR(500) NOT NULL COMMENT '考察目标',
+    reference_answer TEXT COMMENT '经审核的参考答案；未经审核时为空',
+    scoring_criteria_json JSON NOT NULL COMMENT '经审核的评分标准 JSON',
+    frequency_score INTEGER NOT NULL COMMENT '考察频率估计分值，0 至 100',
+    language VARCHAR(12) NOT NULL COMMENT '题目语言',
+    difficulty VARCHAR(16) NOT NULL COMMENT '难度：EASY/MEDIUM/HARD/UNKNOWN',
+    normalized_hash VARCHAR(64) NOT NULL COMMENT '规范化正文 SHA-256',
+    source_id VARCHAR(36) NOT NULL COMMENT '来源配置 ID',
+    source_url VARCHAR(1500) NOT NULL COMMENT '原始文件或条目链接',
+    source_path VARCHAR(1000) NOT NULL COMMENT '仓库路径或 RSS GUID',
+    source_revision VARCHAR(100) COMMENT 'Git commit SHA 或更新时间',
+    attribution VARCHAR(300) NOT NULL COMMENT '来源署名',
+    license_type VARCHAR(100) NOT NULL COMMENT '入库时许可证快照',
+    commercial_allowed BOOL NOT NULL COMMENT '入库时商业许可快照',
+    attribution_required BOOL NOT NULL COMMENT '入库时署名要求快照',
+    status VARCHAR(16) NOT NULL COMMENT '题目状态：ACTIVE/RESTRICTED/REJECTED',
+    review_status VARCHAR(16) NOT NULL COMMENT '内容审核状态：PENDING/APPROVED/REJECTED',
+    created_at DATETIME NOT NULL COMMENT '创建时间 UTC',
+    updated_at DATETIME NOT NULL COMMENT '更新时间 UTC',
+    PRIMARY KEY (id),
+    UNIQUE (normalized_hash),
+    FOREIGN KEY(source_id) REFERENCES question_sources (id)
+)ENGINE=InnoDB CHARSET=utf8mb4 COMMENT='经许可采集并经审核后用于模拟面试的题目及来源快照' COLLATE utf8mb4_0900_bin;
+
+CREATE INDEX ix_question_items_match ON question_items (status, question_type, difficulty);
+
 CREATE TABLE reconciliation_batches (
     id VARCHAR(36) NOT NULL COMMENT '记录唯一标识（UUID）',
     created_at DATETIME(6) NOT NULL COMMENT '创建时间（UTC）',
@@ -340,8 +462,8 @@ CREATE TABLE referral_registrations (
     id VARCHAR(36) NOT NULL COMMENT '记录唯一标识（UUID）',
     created_at DATETIME(6) NOT NULL COMMENT '创建时间（UTC）',
     updated_at DATETIME(6) NOT NULL COMMENT '最后变更时间（UTC）',
-    invitee_id VARCHAR(36) NOT NULL COMMENT '验证邮箱并成功注册的受邀用户 ID',
-    inviter_id VARCHAR(36) NOT NULL COMMENT '邀请人用户 ID',
+    invitee_id BIGINT NOT NULL COMMENT '验证邮箱并成功注册的受邀用户 ID；BIGINT数字编号，关联users.id',
+    inviter_id BIGINT NOT NULL COMMENT '邀请人用户 ID；BIGINT数字编号，关联users.id',
     config_version INTEGER NOT NULL COMMENT '注册时邀请规则版本，0表示系统默认版本',
     threshold INTEGER NOT NULL COMMENT '注册时门槛快照，单位人',
     inviter_rewards JSON NOT NULL COMMENT '注册时邀请人奖励次数组合快照',
@@ -355,7 +477,7 @@ CREATE TABLE referral_registrations (
 CREATE INDEX ix_referral_inviter_version ON referral_registrations (inviter_id, config_version);
 
 CREATE TABLE user_consents (
-    user_id VARCHAR(36) NOT NULL COMMENT '所属用户 ID，关联 users.id，用于数据归属校验',
+    user_id BIGINT NOT NULL COMMENT '所属用户 ID，关联 users.id，用于数据归属校验；BIGINT数字编号，关联users.id',
     consent_type VARCHAR(30) NOT NULL COMMENT '授权类型：PRIVACY/TERMS/AI_PROCESSING/MICROPHONE/CAMERA/SCREEN_CAPTURE；SUPPORT_REVIEW=后台人工审阅授权',
     policy_version VARCHAR(30) NOT NULL COMMENT '用户同意的隐私政策或协议版本号',
     revoked_at DATETIME(6) COMMENT '撤销授权时间（UTC）；为空表示尚未撤销',
@@ -368,8 +490,16 @@ CREATE TABLE user_consents (
 
 CREATE INDEX ix_user_consents_user_id ON user_consents (user_id);
 
+CREATE TABLE user_id_aliases (
+    legacy_id VARCHAR(36) NOT NULL COMMENT '迁移前用户标识（UUID）；仅兼容旧令牌、链接及文件路径，不再作为业务主键',
+    user_id BIGINT NOT NULL COMMENT '现行数字用户主键，关联users.id；每个旧标识仅对应一个用户',
+    PRIMARY KEY (legacy_id),
+    UNIQUE (user_id),
+    CONSTRAINT fk_user_id_aliases_user_id_users FOREIGN KEY(user_id) REFERENCES users (id)
+)ENGINE=InnoDB CHARSET=utf8mb4 COMMENT='用户旧标识兼容映射；业务主键及外键已统一为BIGINT数字编号' COLLATE utf8mb4_0900_bin;
+
 CREATE TABLE interviews (
-    user_id VARCHAR(36) NOT NULL COMMENT '所属用户 ID，关联 users.id，用于数据归属校验',
+    user_id BIGINT NOT NULL COMMENT '所属用户 ID，关联 users.id，用于数据归属校验；BIGINT数字编号，关联users.id',
     job_profile_id VARCHAR(36) NOT NULL COMMENT '目标岗位档案 ID，关联 job_profiles.id',
     resume_asset_id VARCHAR(36) COMMENT '可选简历解析记录 ID，关联 resume_assets.id',
     status VARCHAR(24) NOT NULL COMMENT '面试状态：DRAFT=草稿，PREPARING=准备中，READY=待开始，IN_PROGRESS=进行中，PAUSED=暂停，FINISHING=报告生成中，COMPLETED=完成，FAILED=准备失败，REPORT_FAILED=报告失败，CANCELLED=取消',
@@ -416,7 +546,7 @@ CREATE TABLE promotion_attributions (
     id VARCHAR(36) NOT NULL COMMENT '记录唯一标识（UUID）',
     created_at DATETIME(6) NOT NULL COMMENT '创建时间（UTC）',
     updated_at DATETIME(6) NOT NULL COMMENT '最后变更时间（UTC）',
-    user_id VARCHAR(36) NOT NULL COMMENT '被推广注册的用户 ID',
+    user_id BIGINT NOT NULL COMMENT '被推广注册的用户 ID；BIGINT数字编号，关联users.id',
     link_id VARCHAR(36) NOT NULL COMMENT '推广链接 ID',
     PRIMARY KEY (id),
     UNIQUE (user_id),
@@ -440,6 +570,59 @@ CREATE TABLE promotion_commissions (
     FOREIGN KEY(order_id) REFERENCES orders (id),
     FOREIGN KEY(link_id) REFERENCES promotion_links (id)
 )ENGINE=InnoDB CHARSET=utf8mb4 COMMENT='订单分佣应计台账；订单唯一，退款冲销，不执行真实转账' COLLATE utf8mb4_0900_bin;
+
+CREATE TABLE question_company_links (
+    id VARCHAR(36) NOT NULL COMMENT '题目与公司的关联主键 ID',
+    question_id VARCHAR(36) NOT NULL COMMENT '题目 ID，关联 question_items.id',
+    company_id VARCHAR(36) NOT NULL COMMENT '公司 ID，关联 interview_companies.id',
+    association_type VARCHAR(24) NOT NULL COMMENT '关联依据：PUBLIC_REPORT=公开面经自述，OFFICIAL=官方公开，UNVERIFIED=待核验',
+    evidence_url VARCHAR(1500) NOT NULL COMMENT '公司关联证据原始链接；不是企业官方确认凭证',
+    created_at DATETIME(6) NOT NULL COMMENT '创建时间 UTC，精度微秒',
+    updated_at DATETIME(6) NOT NULL COMMENT '更新时间 UTC，精度微秒',
+    PRIMARY KEY (id),
+    CONSTRAINT ux_question_company_pair UNIQUE (question_id, company_id),
+    FOREIGN KEY(question_id) REFERENCES question_items (id),
+    FOREIGN KEY(company_id) REFERENCES interview_companies (id)
+)ENGINE=InnoDB CHARSET=utf8mb4 COMMENT='题目与公司多对多关联及来源依据；不表示企业内部官方题库' COLLATE utf8mb4_0900_bin;
+
+CREATE INDEX ix_question_company_company ON question_company_links (company_id, question_id);
+
+CREATE TABLE question_position_links (
+    id VARCHAR(36) NOT NULL COMMENT '题目岗位关联主键 ID',
+    question_id VARCHAR(36) NOT NULL COMMENT '题目 ID，关联 question_items.id',
+    position_id VARCHAR(36) NOT NULL COMMENT '适用岗位 ID，关联 interview_positions.id',
+    created_at DATETIME(6) NOT NULL COMMENT '创建时间 UTC，精度微秒',
+    PRIMARY KEY (id),
+    CONSTRAINT ux_question_position_pair UNIQUE (question_id, position_id),
+    FOREIGN KEY(question_id) REFERENCES question_items (id),
+    FOREIGN KEY(position_id) REFERENCES interview_positions (id)
+)ENGINE=InnoDB CHARSET=utf8mb4 COMMENT='题目适用岗位多对多关联；用于模拟面试强制过滤' COLLATE utf8mb4_0900_bin;
+
+CREATE INDEX ix_question_position_position ON question_position_links (position_id, question_id);
+
+CREATE TABLE question_source_entries (
+    id VARCHAR(36) NOT NULL COMMENT '公司题库来源条目主键 ID',
+    source_id VARCHAR(36) NOT NULL COMMENT '采集来源 ID，关联 question_sources.id',
+    company_id VARCHAR(36) NOT NULL COMMENT '所属公司 ID，关联 interview_companies.id',
+    question_id VARCHAR(36) COMMENT '已授权题目 ID，关联 question_items.id；仅来源索引时为空',
+    title VARCHAR(500) NOT NULL COMMENT '原始页面或文件标题元数据；不保存受限题目正文',
+    source_url VARCHAR(1500) NOT NULL COMMENT '原始资料、公开面经或文件的 HTTPS 链接',
+    source_path VARCHAR(1000) NOT NULL COMMENT '仓库文件路径或公开页面唯一标识',
+    source_revision VARCHAR(100) COMMENT 'Git提交或文件SHA；静态页面目录可为空',
+    content_scope VARCHAR(24) NOT NULL COMMENT '保存范围：METADATA_ONLY=标题链接，QUESTION_TEXT=获准题目',
+    license_type VARCHAR(100) NOT NULL COMMENT '该条目许可快照；UNKNOWN表示尚未取得明确授权',
+    attribution VARCHAR(300) NOT NULL COMMENT '原始作者或资料整理者署名',
+    fingerprint VARCHAR(64) NOT NULL COMMENT '来源、路径、公司和题目标识的SHA-256；保证重复采集幂等',
+    created_at DATETIME(6) NOT NULL COMMENT '创建时间 UTC，精度微秒',
+    updated_at DATETIME(6) NOT NULL COMMENT '更新时间 UTC，精度微秒',
+    PRIMARY KEY (id),
+    FOREIGN KEY(source_id) REFERENCES question_sources (id),
+    FOREIGN KEY(company_id) REFERENCES interview_companies (id),
+    FOREIGN KEY(question_id) REFERENCES question_items (id),
+    UNIQUE (fingerprint)
+)ENGINE=InnoDB CHARSET=utf8mb4 COMMENT='公司题库来源与授权范围索引；无授权来源只保存标题和链接' COLLATE utf8mb4_0900_bin;
+
+CREATE INDEX ix_question_source_entries_company ON question_source_entries (company_id, content_scope);
 
 CREATE TABLE reconciliation_items (
     id VARCHAR(36) NOT NULL COMMENT '记录唯一标识（UUID）',
@@ -477,7 +660,7 @@ CREATE TABLE refund_requests (
 CREATE INDEX ix_refund_requests_created_at ON refund_requests (created_at);
 
 CREATE TABLE feedback (
-    user_id VARCHAR(36) NOT NULL COMMENT '所属用户 ID，关联 users.id，用于数据归属校验',
+    user_id BIGINT NOT NULL COMMENT '所属用户 ID，关联 users.id，用于数据归属校验；BIGINT数字编号，关联users.id',
     interview_id VARCHAR(36) COMMENT '反馈涉及的面试 ID；通用反馈可为空',
     category VARCHAR(30) NOT NULL COMMENT '反馈类型：CONTENT=内容问题，REPORT=报告纠错，PRIVACY=隐私，OTHER=其他',
     content_encrypted LONGTEXT NOT NULL COMMENT '加密保存的用户反馈、纠错或申诉内容',
@@ -550,7 +733,7 @@ CREATE TABLE interview_turns (
 CREATE INDEX ix_interview_turns_interview_id ON interview_turns (interview_id);
 
 CREATE TABLE media_assets (
-    user_id VARCHAR(36) NOT NULL COMMENT '所属用户 ID，关联 users.id，用于数据归属校验',
+    user_id BIGINT NOT NULL COMMENT '所属用户 ID，关联 users.id，用于数据归属校验；BIGINT数字编号，关联users.id',
     interview_id VARCHAR(36) COMMENT '关联面试 ID；独立简历或 JD 图片可为空',
     turn_id VARCHAR(36) COMMENT '关联面试轮次 ID；独立文件可为空，分段录像共用同一轮次',
     media_type VARCHAR(24) NOT NULL COMMENT '媒体用途：AUDIO=回答录音，VIDEO=回答录像，RESUME=简历，JD_IMAGE=岗位图片，TTS=提问语音',
@@ -599,7 +782,7 @@ CREATE TABLE quality_review_tasks (
 CREATE INDEX ix_quality_review_tasks_created_at ON quality_review_tasks (created_at);
 
 CREATE TABLE usage_ledger (
-    user_id VARCHAR(36) NOT NULL COMMENT '所属用户 ID，关联 users.id，用于数据归属校验',
+    user_id BIGINT NOT NULL COMMENT '所属用户 ID，关联 users.id，用于数据归属校验；BIGINT数字编号，关联users.id',
     interview_id VARCHAR(36) COMMENT '关联面试 ID；注册赠送、购买或退款可为空',
     usage_type VARCHAR(30) NOT NULL COMMENT '账本类型：WELCOME=注册赠送，INTERVIEW=面试额度，PURCHASE=购买，REFUND=退款',
     quantity INTEGER NOT NULL COMMENT '额度变动次数；增加为正、扣减为负，预占释放由 status 表示',
@@ -620,7 +803,7 @@ CREATE INDEX ix_usage_ledger_interview_id ON usage_ledger (interview_id);
 CREATE INDEX ix_usage_ledger_user_id ON usage_ledger (user_id);
 
 CREATE TABLE ai_call_logs (
-    user_id VARCHAR(36) NOT NULL COMMENT '所属用户 ID，关联 users.id，用于数据归属校验',
+    user_id BIGINT NOT NULL COMMENT '所属用户 ID，关联 users.id，用于数据归属校验；BIGINT数字编号，关联users.id',
     interview_id VARCHAR(36) COMMENT '关联面试 ID；独立岗位或简历解析调用可为空',
     turn_id VARCHAR(36) COMMENT '关联轮次 ID；非逐题调用或新轮次回滚时可为空',
     provider VARCHAR(40) NOT NULL COMMENT 'AI 适配器类型，例如 mock、http、compatible',
@@ -650,7 +833,7 @@ CREATE TABLE invitation_rewards (
     id VARCHAR(36) NOT NULL COMMENT '记录唯一标识（UUID）',
     created_at DATETIME(6) NOT NULL COMMENT '创建时间（UTC）',
     updated_at DATETIME(6) NOT NULL COMMENT '最后变更时间（UTC）',
-    inviter_id VARCHAR(36) NOT NULL COMMENT '获得奖励的邀请人 ID',
+    inviter_id BIGINT NOT NULL COMMENT '获得奖励的邀请人 ID；BIGINT数字编号，关联users.id',
     config_version INTEGER NOT NULL COMMENT '活动配置版本',
     milestone INTEGER NOT NULL COMMENT '已达到的第几个门槛，从 1 递增',
     usage_id VARCHAR(36) NOT NULL COMMENT '实际奖励权益流水 ID',
@@ -661,7 +844,7 @@ CREATE TABLE invitation_rewards (
 )ENGINE=InnoDB CHARSET=utf8mb4 COMMENT='邀请人每个配置版本的里程碑奖励，唯一键防止重复发放' COLLATE utf8mb4_0900_bin;
 
 CREATE TABLE resume_assets (
-    user_id VARCHAR(36) NOT NULL COMMENT '所属用户 ID，关联 users.id，用于数据归属校验',
+    user_id BIGINT NOT NULL COMMENT '所属用户 ID，关联 users.id，用于数据归属校验；BIGINT数字编号，关联users.id',
     asset_id VARCHAR(36) NOT NULL COMMENT '简历原始文件资产 ID，关联 media_assets.id，一份文件对应一份解析记录',
     parse_status VARCHAR(24) NOT NULL COMMENT '简历解析状态：PENDING_UPLOAD=待上传，PROCESSING=处理中，READY=就绪，FAILED=失败，DELETED=已删除',
     text_encrypted LONGTEXT COMMENT '从 PDF/DOCX 提取的简历文字原文，采用加密存储',
@@ -694,7 +877,7 @@ CREATE TABLE user_accounts (
     id VARCHAR(36) NOT NULL COMMENT '记录唯一标识（UUID）',
     created_at DATETIME(6) NOT NULL COMMENT '创建时间（UTC）',
     updated_at DATETIME(6) NOT NULL COMMENT '最后变更时间（UTC）',
-    user_id VARCHAR(36) NOT NULL COMMENT '用户 ID，关联 users.id',
+    user_id BIGINT NOT NULL COMMENT '用户 ID，关联 users.id；BIGINT数字编号，关联users.id',
     email_hash VARCHAR(64) COMMENT '规范化邮箱的 HMAC，唯一查找键；不保存明文邮箱',
     email_encrypted LONGTEXT COMMENT '加密的已验证邮箱地址',
     password_hash VARCHAR(256) COMMENT 'scrypt 密码散列，含随机盐；不保存明文密码',
@@ -717,4 +900,44 @@ ALTER TABLE interview_turns ADD CONSTRAINT fk_turn_answer FOREIGN KEY(answer_ass
 
 ALTER TABLE interview_turns ADD CONSTRAINT fk_turn_tts FOREIGN KEY(question_asset_id) REFERENCES media_assets (id);
 
-INSERT INTO alembic_version (version_num) VALUES ('e913c5ab7d20');
+INSERT INTO interview_companies (id, code, name, full_name, aliases_json, website_url, logo_url, industry, description, status, sort_order, created_at, updated_at) VALUES ('006467c4-fad6-57b5-8453-c497de0c2cdd', 'ALIBABA', '阿里巴巴', '阿里巴巴集团', '["阿里", "Alibaba"]', 'https://www.alibabagroup.com/', NULL, '电子商务与云计算', '公司资料与公开面经关联题目入口。', 'ACTIVE', 0, '2026-11-18 00:00:00', '2026-11-18 00:00:00');
+
+INSERT INTO interview_companies (id, code, name, full_name, aliases_json, website_url, logo_url, industry, description, status, sort_order, created_at, updated_at) VALUES ('ffce7a87-dab4-5d94-a561-ebb50d9695ac', 'TENCENT', '腾讯', '腾讯', '["Tencent"]', 'https://www.tencent.com/zh-cn/', NULL, '互联网服务与科技', '公司资料与公开面经关联题目入口。', 'ACTIVE', 10, '2026-11-18 00:00:00', '2026-11-18 00:00:00');
+
+INSERT INTO interview_companies (id, code, name, full_name, aliases_json, website_url, logo_url, industry, description, status, sort_order, created_at, updated_at) VALUES ('af73a35a-3835-5a4e-9ff9-70414fee97d5', 'BYTEDANCE', '字节跳动', '字节跳动', '["字节", "头条", "今日头条", "ByteDance"]', 'https://www.bytedance.com/', NULL, '互联网服务与科技', '公司资料与公开面经关联题目入口；头条为历史资料检索别名。', 'ACTIVE', 20, '2026-11-18 00:00:00', '2026-11-18 00:00:00');
+
+INSERT INTO interview_companies (id, code, name, full_name, aliases_json, website_url, logo_url, industry, description, status, sort_order, created_at, updated_at) VALUES ('276c6af8-b64b-546a-8ace-57ba08a1fad9', 'BAIDU', '百度', '百度', '["Baidu"]', 'https://home.baidu.com/', NULL, '人工智能与互联网服务', '公司资料与公开面经关联题目入口。', 'ACTIVE', 30, '2026-11-18 00:00:00', '2026-11-18 00:00:00');
+
+INSERT INTO interview_companies (id, code, name, full_name, aliases_json, website_url, logo_url, industry, description, status, sort_order, created_at, updated_at) VALUES ('dde9ac6c-ed98-5d10-b8a1-fd3546ddb7f5', 'JD', '京东', '京东集团', '["JD", "Jingdong"]', 'https://www.jd.com/', NULL, '零售与供应链科技', '公司资料与公开面经关联题目入口。', 'ACTIVE', 40, '2026-11-18 00:00:00', '2026-11-18 00:00:00');
+
+INSERT INTO interview_companies (id, code, name, full_name, aliases_json, website_url, logo_url, industry, description, status, sort_order, created_at, updated_at) VALUES ('924f625a-0660-5280-9a1e-0118580c1021', 'HUAWEI', '华为', '华为', '["Huawei"]', 'https://www.huawei.com/cn/', NULL, '信息与通信技术', '公司资料与公开面经关联题目入口；OD等用工类型应以来源标注为准。', 'ACTIVE', 50, '2026-11-18 00:00:00', '2026-11-18 00:00:00');
+
+INSERT INTO interview_companies (id, code, name, full_name, aliases_json, website_url, logo_url, industry, description, status, sort_order, created_at, updated_at) VALUES ('387511a9-7a39-53c0-a08c-c51732583f3a', 'MEITUAN', '美团', '美团', '["Meituan"]', 'https://www.meituan.com/', NULL, '生活服务与零售科技', '公司资料与公开面经关联题目入口。', 'ACTIVE', 60, '2026-11-18 00:00:00', '2026-11-18 00:00:00');
+
+INSERT INTO interview_positions (id, code, name, family, description, status, sort_order, created_at, updated_at) VALUES ('7dec245e-91d0-5f74-8a12-db0379bda1d6', 'BACKEND_GENERAL', '通用后端开发', 'BACKEND', '不依赖特定编程语言的数据库、网络及分布式工程题', 'ACTIVE', 0, '2026-11-18 00:00:00', '2026-11-18 00:00:00');
+
+INSERT INTO interview_positions (id, code, name, family, description, status, sort_order, created_at, updated_at) VALUES ('8dde78bf-424f-5074-9db7-cec505a44c4e', 'JAVA_BACKEND', 'Java 后端开发', 'BACKEND', 'Java/JVM/Spring及通用后端题', 'ACTIVE', 10, '2026-11-18 00:00:00', '2026-11-18 00:00:00');
+
+INSERT INTO interview_positions (id, code, name, family, description, status, sort_order, created_at, updated_at) VALUES ('0e88af15-4e59-5aaa-84ef-558cf4d72734', 'PYTHON_BACKEND', 'Python 后端开发', 'BACKEND', 'Python/FastAPI/异步及通用后端题', 'ACTIVE', 20, '2026-11-18 00:00:00', '2026-11-18 00:00:00');
+
+INSERT INTO interview_positions (id, code, name, family, description, status, sort_order, created_at, updated_at) VALUES ('f3fa9bba-ecc7-507a-81d5-540919153af6', 'GO_BACKEND', 'Go 后端开发', 'BACKEND', 'Go/并发及通用后端题', 'ACTIVE', 30, '2026-11-18 00:00:00', '2026-11-18 00:00:00');
+
+INSERT INTO interview_positions (id, code, name, family, description, status, sort_order, created_at, updated_at) VALUES ('25059865-8a41-58c6-a2a4-2cddee554bc4', 'FRONTEND', '前端开发', 'FRONTEND', 'JavaScript/TypeScript/浏览器及前端框架', 'ACTIVE', 40, '2026-11-18 00:00:00', '2026-11-18 00:00:00');
+
+INSERT INTO interview_positions (id, code, name, family, description, status, sort_order, created_at, updated_at) VALUES ('cbe28a09-6d23-5d8a-934e-389d00e0a2fe', 'TEST_ENGINEER', '测试工程师', 'TEST', '测试理论、自动化及质量保障', 'ACTIVE', 50, '2026-11-18 00:00:00', '2026-11-18 00:00:00');
+
+INSERT INTO interview_positions (id, code, name, family, description, status, sort_order, created_at, updated_at) VALUES ('35eb4edf-3edf-5b61-b518-0c9cf33371ba', 'TEST_LEAD', '测试负责人', 'TEST', '测试架构、质量治理及团队管理', 'ACTIVE', 60, '2026-11-18 00:00:00', '2026-11-18 00:00:00');
+
+INSERT INTO interview_positions (id, code, name, family, description, status, sort_order, created_at, updated_at) VALUES ('5c9b4112-90ed-5e5c-9b8b-4e4a209af670', 'AI_ALGORITHM', 'AI 算法工程师', 'AI', '机器学习、模型训练及算法评测', 'ACTIVE', 70, '2026-11-18 00:00:00', '2026-11-18 00:00:00');
+
+INSERT INTO interview_positions (id, code, name, family, description, status, sort_order, created_at, updated_at) VALUES ('648ec5b0-f733-5032-a263-6fd8b76c7638', 'AI_APPLICATION', 'AI 应用工程师', 'AI', 'LLM/RAG/Agent及应用工程实践', 'ACTIVE', 80, '2026-11-18 00:00:00', '2026-11-18 00:00:00');
+
+INSERT INTO interview_positions (id, code, name, family, description, status, sort_order, created_at, updated_at) VALUES ('df38f9b4-503f-5f1b-a715-8f5755730b3f', 'SRE', '运维 / SRE', 'SRE', '运维、可靠性、监控及基础设施', 'ACTIVE', 90, '2026-11-18 00:00:00', '2026-11-18 00:00:00');
+
+INSERT INTO interview_positions (id, code, name, family, description, status, sort_order, created_at, updated_at) VALUES ('b970aef4-1e72-5951-a001-b3d3c5f2be82', 'CPP_ENGINEER', 'C / C++ 开发', 'CPP', 'C/C++、系统及内存管理', 'ACTIVE', 100, '2026-11-18 00:00:00', '2026-11-18 00:00:00');
+
+INSERT INTO interview_positions (id, code, name, family, description, status, sort_order, created_at, updated_at) VALUES ('7e13e9d2-9fda-5221-8b66-e757a6e630ef', 'GENERAL', '通用沟通与项目经历', 'GENERAL', '跨岗位沟通、行为及项目经历题；不用于绕过技术题岗位过滤', 'ACTIVE', 110, '2026-11-18 00:00:00', '2026-11-18 00:00:00');
+
+INSERT INTO user_uid_sequences (name, next_uid) SELECT 'users', COALESCE(MAX(uid) + 1, 10000000) FROM users HAVING NOT EXISTS (SELECT 1 FROM user_uid_sequences WHERE name = 'users');
+
+INSERT INTO alembic_version (version_num) VALUES ('i8d2f0a14637');

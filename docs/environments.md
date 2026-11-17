@@ -5,15 +5,15 @@
 | 配置 | `.env.dev` | `.env.prod` |
 |---|---|---|
 | ENVIRONMENT | development | production |
-| 数据库 | 当前 RDS 的 AI_Interview 库 | 当前 RDS 的 AI_Interview 库 |
-| Redis | 已提供的外网地址，数据库 1 | 已提供的内网地址，数据库 0 |
+| 数据库 | 本机 `127.0.0.1:3306`，`AI_Interview` 库 | 当前 RDS 的 `AI_Interview` 库 |
+| Redis | 本机 `127.0.0.1:6379`，数据库 1 | 已提供的内网地址，数据库 0 |
 | 文件存储 | 当前 OSS 私有 Bucket | 当前 OSS 私有 Bucket |
 | AI | 当前 Qwen 配置 | 当前 Qwen 配置 |
 | 邮件 | 可选择 preview / disabled / smtp | 同样可选择 preview / disabled / smtp |
 | 地址和 CORS | 本地前端、后台及 API | 地址可选，允许 HTTP/HTTPS；跨域时填写 CORS |
 | FFmpeg/FFprobe | 当前本机工具路径 | 使用部署服务器 PATH 中的工具 |
 
-目前只有一套 RDS/OSS 凭证，因此两份文件复用该数据库和 Bucket；它们不构成数据库和文件存储的环境隔离。若要同时运行独立的开发与生产环境，需要给开发环境另行配置数据库及 Bucket，再执行对应初始化；不要仅通过改变 `ENVIRONMENT` 区分业务数据。Redis 已按数据库 1/0 分开，避免两个环境的 Celery Worker 消费同一个默认任务队列。
+开发环境使用本机 MySQL 和 Redis，生产环境沿用云服务配置。Redis 仍按数据库 1/0 区分任务队列。两份文件目前复用同一个 OSS Bucket，因此文件存储尚未隔离；需要隔离文件时应为开发环境另行配置 Bucket。不要仅通过改变 `ENVIRONMENT` 区分业务数据。
 
 ## 开发环境
 

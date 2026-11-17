@@ -13,7 +13,7 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm.exc import StaleDataError
 from starlette.exceptions import HTTPException
 
-from app.api import accounts, admin, billing, growth, identity, interviews, jobs, media, ops
+from app.api import accounts, admin, billing, growth, identity, interviews, jobs, media, ops, question_bank
 from app.api.v1 import storage as cloud_storage
 from app.core.errors import BusinessError
 from app.core.security import new_id
@@ -46,7 +46,7 @@ def create_app(settings=None, runtime=None):
             rt.db.engine.dispose()
 
     app = FastAPI(
-        title="AI 模拟面试后端",
+        title="AI面试官后端",
         version="1.0.0",
         lifespan=lifespan,
         description="岗位/简历/面试/语音/视频/报告/权益。默认开发环境使用明确标识的模拟 AI。",
@@ -162,6 +162,7 @@ def create_app(settings=None, runtime=None):
         media.router,
         billing.router,
         ops.router,
+        question_bank.router,
     ):
         app.include_router(router, prefix="/api/v1")
     app.include_router(cloud_storage.router, prefix="/api/v1")

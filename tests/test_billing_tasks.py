@@ -123,6 +123,11 @@ def test_failed_answer_preserved_and_retry(client):
     )
     rt.provider = MockProvider()
     data(client.post("/api/v1/tasks/" + submitted["task_id"] + "/retry", headers=headers))
+    data(
+        client.post(
+            path + "/finish", headers={**headers, "Idempotency-Key": "finish"}, json={"reason": "USER"}
+        )
+    )
     assert data(client.get(path, headers=headers))["status"] == "COMPLETED"
 
 

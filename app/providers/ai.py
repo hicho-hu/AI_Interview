@@ -111,6 +111,25 @@ class MockProvider:
                     )
                 )
             data = {"questions": questions, "resume_job_matches": []}
+        elif operation == "question":
+            i = payload["question_number"]
+            evidence = payload["job_profile"]["responsibilities"][
+                i % len(payload["job_profile"]["responsibilities"])
+            ][:200]
+            companies = payload.get("recent_employers") or []
+            company = companies[(i - 1) % len(companies)]["company"] if companies else "最近两家公司"
+            data = {
+                "text": f"围绕{company}的实际经历，请用第{i}个案例说明在“{evidence}”方面的一项具体技术权衡与结果。",
+                "competency": payload["job_profile"]["competencies"][
+                    i % len(payload["job_profile"]["competencies"])
+                ],
+                "question_type": "经历深挖",
+                "jd_evidence": evidence,
+            }
+            if payload["config"]["language"] == "en-US":
+                data["text"] = (
+                    f"Using example {i} from your most recent employers, describe one tradeoff and its outcome for this requirement: {evidence}."
+                )
         elif operation == "decision":
             answer = payload["answer"]
             data = dict(

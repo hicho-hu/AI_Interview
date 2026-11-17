@@ -2,7 +2,7 @@
 
 from datetime import timezone
 
-from sqlalchemy import DateTime, Text
+from sqlalchemy import BigInteger, DateTime, Text
 from sqlalchemy.dialects.mysql import DATETIME, LONGTEXT
 from sqlalchemy.types import TypeDecorator
 
@@ -12,6 +12,24 @@ MYSQL_TABLE_OPTIONS = {
     "mysql_collate": "utf8mb4_0900_bin",
 }
 LongText = Text().with_variant(LONGTEXT(), "mysql")
+
+
+class UserId(TypeDecorator):
+    """Store numeric user keys as BIGINT; keep decimal strings at Python/API boundaries."""
+
+    impl = BigInteger
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):
+        if value is None:
+            return None
+        value = str(value)
+        if not value.isascii() or not value.isdigit() or not 10_000_000 <= int(value) <= 2**63 - 1:
+            raise ValueError("用户ID必须是10000000起的数字编号")
+        return int(value)
+
+    def process_result_value(self, value, dialect):
+        return str(value) if value is not None else None
 
 
 class UTCDateTime(TypeDecorator):

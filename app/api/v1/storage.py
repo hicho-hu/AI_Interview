@@ -5,9 +5,8 @@ from app.core.errors import require
 from app.core.security import utcnow
 from app.db.models import MediaAsset
 from app.db.repository import owned
-from app.infrastructure.storage.sts_service import generate_sts_token
 from app.modules.identity.service import IdentityService
-from app.modules.media.service import aware
+from app.modules.media.service import MediaService, aware
 from app.schemas.contracts import Envelope
 
 router = APIRouter(prefix="/storage", tags=["文件存储"])
@@ -38,4 +37,4 @@ def sts_token(
         )
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["Pragma"] = "no-cache"
-    return ok(request, {"asset_id": asset.id, **generate_sts_token(user.id, asset.object_key, rt)})
+    return ok(request, {"asset_id": asset.id, **MediaService(rt, db, user.id).upload_credentials(asset)})

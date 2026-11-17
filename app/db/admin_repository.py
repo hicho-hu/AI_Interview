@@ -1,7 +1,8 @@
-from sqlalchemy import func, or_, select
+from sqlalchemy import String, cast, func, or_, select
 
 from app.db.models import Interview, JobProfile, Order, User
 from app.db.repository import page_query
+from app.db.user_repository import numeric_uid, public_user_uids
 from app.modules.billing.service import credit_balances
 
 
@@ -28,11 +29,29 @@ def listing(db, model, serialize, page=1, page_size=20, conditions=()):
     return {"items": [serialize(row) for row in rows], "total": size, "page": page, "page_size": page_size}
 
 
+def with_user_uids(db, result):
+    uids = public_user_uids(db, (row["user_id"] for row in result["items"]))
+    return {**result, "items": [{**row, "user_uid": uids.get(row["user_id"])} for row in result["items"]]}
+
+
+def with_resource_uids(db, result):
+    uids = public_user_uids(db, (row["resource_id"] for row in result["items"]))
+    return {
+        **result,
+        "items": [{**row, "resource_uid": uids.get(row["resource_id"])} for row in result["items"]],
+    }
+
+
 def user_list(db, query, status, page, page_size):
     conditions = []
     if query:
+        number = numeric_uid(query)
         conditions.append(
-            or_(User.id.contains(query, autoescape=True), User.nickname.contains(query, autoescape=True))
+            or_(
+                User.uid == number if number is not None else False,
+                cast(User.id, String).contains(query, autoescape=True),
+                User.nickname.contains(query, autoescape=True),
+            )
         )
     if status:
         conditions.append(User.status == status)
@@ -67,6 +86,7 @@ def user_list(db, query, status, page, page_size):
         "items": [
             {
                 **fields(r, "id status credits created_at"),
+                "uid": str(r.uid),
                 "nickname": mask(r.nickname),
                 **credit_balances(db, r),
                 "interview_count": interviews.get(r.id, 0),
@@ -82,16 +102,18 @@ def user_list(db, query, status, page, page_size):
 
 def interview_list(db, query, status, mode, page, page_size, user_id=None):
     statement = (
-        select(Interview, JobProfile.job_title, User.nickname)
+        select(Interview, JobProfile.job_title, User.nickname, User.uid)
         .join(JobProfile, Interview.job_profile_id == JobProfile.id)
         .join(User, Interview.user_id == User.id)
     )
     statement = statement.where(Interview.deleted_at.is_(None), User.status.notin_(["DELETED", "DELETING"]))
     if query:
+        number = numeric_uid(query)
         statement = statement.where(
             or_(
                 Interview.id.contains(query, autoescape=True),
-                Interview.user_id.contains(query, autoescape=True),
+                cast(Interview.user_id, String).contains(query, autoescape=True),
+                User.uid == number if number is not None else False,
                 JobProfile.job_title.contains(query, autoescape=True),
             )
         )
@@ -110,9 +132,10 @@ def interview_list(db, query, status, mode, page, page_size, user_id=None):
                 ),
                 "job_title": title,
                 "nickname": mask(nickname),
+                "user_uid": str(uid),
                 "difficulty": r.config_json.get("difficulty", "MEDIUM"),
             }
-            for r, title, nickname in rows
+            for r, title, nickname, uid in rows
         ],
         "total": size,
         "page": page,

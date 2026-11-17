@@ -2,7 +2,7 @@ from datetime import date
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Header, Query, Request
-from sqlalchemy import select
+from sqlalchemy import String, cast, or_, select
 
 from app.api.dependencies import db_session, ok
 from app.core.errors import BusinessError, require
@@ -16,8 +16,16 @@ from app.db.admin_models import (
     ReconciliationItem,
     RefundRequest,
 )
-from app.db.admin_repository import fields, interview_list, listing, user_list
-from app.db.models import Order
+from app.db.admin_repository import (
+    fields,
+    interview_list,
+    listing,
+    user_list,
+    with_resource_uids,
+    with_user_uids,
+)
+from app.db.models import Order, User
+from app.db.user_repository import numeric_uid
 from app.modules.admin.auth import AdminAuth
 from app.modules.admin.metrics import Metrics
 from app.modules.admin.security import PERMISSIONS, ROLE_LABELS, permits
@@ -65,6 +73,232 @@ def svc(request: Request, db=Depends(db_session, scope="function"), admin=Depend
 @router.get("/storage/status", response_model=Envelope, dependencies=[Depends(access("system:read"))])
 def storage_configuration(request: Request, probe: bool = False):
     return ok(request, storage_status(request.app.state.runtime, probe))
+
+
+@router.get(
+    "/question-bank/sources", response_model=Envelope, dependencies=[Depends(access("question:read"))]
+)
+def question_sources(request: Request, service=Depends(svc)):
+    from app.modules.question_bank import QuestionBankService
+
+    return ok(request, QuestionBankService(service.db, service.rt.settings.github_token).list_sources())
+
+
+@router.post(
+    "/question-bank/sources", response_model=Envelope, dependencies=[Depends(access("question:write"))]
+)
+def question_source_create(data: schema.QuestionSourceCreate, request: Request, service=Depends(svc)):
+    from app.modules.question_bank import QuestionBankService
+
+    result = QuestionBankService(service.db, service.rt.settings.github_token).add_source(data.model_dump())
+    service.audit("QUESTION_SOURCE_CREATE", result["id"])
+    return ok(request, result)
+
+
+@router.patch(
+    "/question-bank/sources/{source_id}",
+    response_model=Envelope,
+    dependencies=[Depends(access("question:write"))],
+)
+def question_source_update(
+    source_id: str, data: schema.QuestionSourcePatch, request: Request, service=Depends(svc)
+):
+    from app.modules.question_bank import QuestionBankService
+
+    result = QuestionBankService(service.db, service.rt.settings.github_token).update_source(
+        source_id, data.model_dump(exclude_unset=True, exclude_none=True)
+    )
+    service.audit("QUESTION_SOURCE_UPDATE", source_id)
+    return ok(request, result)
+
+
+@router.post(
+    "/question-bank/sources/{source_id}/crawl",
+    response_model=Envelope,
+    dependencies=[Depends(access("question:write"))],
+)
+def question_source_crawl(source_id: str, request: Request, service=Depends(svc)):
+    from app.db.models import Base
+
+    source_table = Base.metadata.tables["question_sources"]
+    require(
+        service.db.execute(select(source_table.c.id).where(source_table.c.id == source_id)).first(),
+        "QUESTION_SOURCE_NOT_FOUND",
+        "题库来源不存在",
+        404,
+    )
+    from app.workers.celery_app import crawl_question_source
+
+    task = crawl_question_source.delay(source_id)
+    service.audit("QUESTION_SOURCE_CRAWL", source_id)
+    return ok(request, {"task_id": task.id, "status": "QUEUED"})
+
+
+@router.get("/question-bank/items", response_model=Envelope, dependencies=[Depends(access("question:read"))])
+def question_items(
+    request: Request,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(30, ge=1, le=100),
+    status: str = Query("ACTIVE", pattern="^(ACTIVE|RESTRICTED|REJECTED)$"),
+    company_id: str = "",
+    position_code: str = "",
+    service=Depends(svc),
+):
+    from app.modules.question_bank import QuestionBankService
+
+    return ok(
+        request,
+        QuestionBankService(service.db, service.rt.settings.github_token).list_items(
+            page, page_size, status, company_id, position_code
+        ),
+    )
+
+
+@router.get(
+    "/question-bank/companies", response_model=Envelope, dependencies=[Depends(access("question:read"))]
+)
+def question_companies(request: Request, service=Depends(svc)):
+    from app.modules.question_companies import CompanyService
+
+    return ok(request, CompanyService(service.db).list())
+
+
+@router.post(
+    "/question-bank/companies", response_model=Envelope, dependencies=[Depends(access("question:write"))]
+)
+def question_company_create(data: schema.CompanyInput, request: Request, service=Depends(svc)):
+    from app.modules.question_companies import CompanyService
+
+    result = CompanyService(service.db).save(data.model_dump())
+    service.audit("QUESTION_COMPANY_CREATE", result["id"])
+    return ok(request, result)
+
+
+@router.put(
+    "/question-bank/companies/{company_id}",
+    response_model=Envelope,
+    dependencies=[Depends(access("question:write"))],
+)
+def question_company_update(
+    company_id: str, data: schema.CompanyInput, request: Request, service=Depends(svc)
+):
+    from app.modules.question_companies import CompanyService
+
+    result = CompanyService(service.db).save(data.model_dump(), company_id)
+    service.audit("QUESTION_COMPANY_UPDATE", company_id)
+    return ok(request, result)
+
+
+@router.put(
+    "/question-bank/items/{item_id}/companies",
+    response_model=Envelope,
+    dependencies=[Depends(access("question:write"))],
+)
+def question_company_bind(
+    item_id: str, data: schema.QuestionCompanyInput, request: Request, service=Depends(svc)
+):
+    from app.modules.question_companies import CompanyService
+
+    result = CompanyService(service.db).bind(item_id, **data.model_dump())
+    service.audit("QUESTION_COMPANY_BIND", item_id)
+    return ok(request, result)
+
+
+@router.get(
+    "/question-bank/positions", response_model=Envelope, dependencies=[Depends(access("question:read"))]
+)
+def question_positions(request: Request, service=Depends(svc)):
+    from app.db import question_bank_repository as repo
+
+    return ok(request, repo.positions(service.db))
+
+
+@router.put(
+    "/question-bank/items/{item_id}/positions",
+    response_model=Envelope,
+    dependencies=[Depends(access("question:write"))],
+)
+def question_position_bind(
+    item_id: str, data: schema.QuestionPositionInput, request: Request, service=Depends(svc)
+):
+    from app.modules.question_companies import CompanyService
+
+    result = CompanyService(service.db).bind_positions(item_id, data.position_codes)
+    service.audit("QUESTION_POSITION_BIND", item_id)
+    return ok(request, result)
+
+
+@router.put(
+    "/question-bank/items/{item_id}/catalog",
+    response_model=Envelope,
+    dependencies=[Depends(access("question:write"))],
+)
+def question_catalog_bind(
+    item_id: str, data: schema.QuestionCatalogInput, request: Request, service=Depends(svc)
+):
+    from app.modules.question_companies import CompanyService
+
+    catalog = CompanyService(service.db)
+    catalog.bind_positions(item_id, data.position_codes)
+    result = catalog.bind(item_id, data.company_ids, data.evidence_url, data.association_type)
+    service.audit("QUESTION_CATALOG_BIND", item_id)
+    return ok(request, {**result, "position_codes": data.position_codes})
+
+
+@router.get(
+    "/question-bank/source-entries", response_model=Envelope, dependencies=[Depends(access("question:read"))]
+)
+def question_source_entries(
+    request: Request,
+    company_id: str = "",
+    page: int = Query(1, ge=1),
+    page_size: int = Query(30, ge=1, le=100),
+    service=Depends(svc),
+):
+    from app.db import question_bank_repository as repo
+
+    return ok(request, repo.source_entries(service.db, company_id, page, page_size))
+
+
+@router.get("/question-bank/runs", response_model=Envelope, dependencies=[Depends(access("question:read"))])
+def question_crawl_runs(
+    request: Request,
+    source_id: Optional[str] = None,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(30, ge=1, le=100),
+    service=Depends(svc),
+):
+    from app.db.models import Base
+
+    table = Base.metadata.tables["question_crawl_runs"]
+    query = select(table).order_by(table.c.started_at.desc())
+    if source_id:
+        query = query.where(table.c.source_id == source_id)
+    rows = service.db.execute(query.offset((page - 1) * page_size).limit(page_size)).mappings()
+    return ok(request, [dict(row) for row in rows])
+
+
+@router.patch(
+    "/question-bank/items/{item_id}/review",
+    response_model=Envelope,
+    dependencies=[Depends(access("question:write"))],
+)
+def question_item_review(item_id: str, approved: bool, request: Request, service=Depends(svc)):
+    from app.db.models import Base
+
+    table = Base.metadata.tables["question_items"]
+    result = service.db.execute(
+        table.update()
+        .where(table.c.id == item_id)
+        .values(
+            review_status="APPROVED" if approved else "REJECTED",
+            status="ACTIVE" if approved else "REJECTED",
+            updated_at=utcnow(),
+        )
+    )
+    require(result.rowcount == 1, "QUESTION_NOT_FOUND", "题目不存在", 404)
+    service.audit("QUESTION_REVIEW", item_id, reason="APPROVED" if approved else "REJECTED")
+    return ok(request, {"id": item_id, "review_status": "APPROVED" if approved else "REJECTED"})
 
 
 def sensitive_review(service, resource_id, operation):
@@ -154,6 +388,7 @@ def status(
     idempotency_key: str = Header(...),
     service=Depends(svc),
 ):
+    uid = service.get(User, uid).id
     return ok(
         request,
         service.idem(
@@ -172,6 +407,7 @@ def grant(
     idempotency_key: str = Header(...),
     service=Depends(svc),
 ):
+    uid = service.get(User, uid).id
     return ok(
         request,
         service.idem(
@@ -293,20 +529,29 @@ def orders(
 ):
     conditions = []
     if q:
-        conditions.append(Order.id.contains(q, autoescape=True))
+        number = numeric_uid(q)
+        conditions.append(
+            or_(
+                Order.id.contains(q, autoescape=True),
+                Order.user_id.in_(select(User.id).where(User.uid == number)) if number is not None else False,
+            )
+        )
     if status:
         conditions.append(Order.status == status)
     return ok(
         request,
-        listing(
+        with_user_uids(
             service.db,
-            Order,
-            lambda r: {
-                **fields(r, ORDER_FIELDS),
-                "interview_credits": BillingService(service.rt, service.db, r.user_id).order_credits(r),
-            },
-            **p,
-            conditions=conditions,
+            listing(
+                service.db,
+                Order,
+                lambda r: {
+                    **fields(r, ORDER_FIELDS),
+                    "interview_credits": BillingService(service.rt, service.db, r.user_id).order_credits(r),
+                },
+                **p,
+                conditions=conditions,
+            ),
         ),
     )
 
@@ -351,7 +596,11 @@ def product(
 
 @router.put("/products/{pid}", response_model=Envelope, dependencies=[Depends(access("product:write"))])
 def update_product(
-    request: Request, pid: str, data: schema.ProductUpdate, idempotency_key: str = Header(...), service=Depends(svc)
+    request: Request,
+    pid: str,
+    data: schema.ProductUpdate,
+    idempotency_key: str = Header(...),
+    service=Depends(svc),
 ):
     return ok(
         request,
@@ -558,14 +807,29 @@ def roles(request: Request):
 
 @router.get("/audit-logs", response_model=Envelope, dependencies=[Depends(access("audit:read"))])
 def audits(request: Request, q: str = Query("", max_length=120), p=Depends(paging), service=Depends(svc)):
-    conditions = (AdminAudit.action.contains(q, autoescape=True),) if q else ()
+    number = numeric_uid(q)
+    conditions = (
+        (
+            or_(
+                AdminAudit.action.contains(q, autoescape=True),
+                AdminAudit.resource_id.in_(select(cast(User.id, String)).where(User.uid == number))
+                if number is not None
+                else False,
+            ),
+        )
+        if q
+        else ()
+    )
     return ok(
         request,
-        listing(
+        with_resource_uids(
             service.db,
-            AdminAudit,
-            lambda r: fields(r, "id admin_id action resource_id reason result ip request_id created_at"),
-            **p,
-            conditions=conditions,
+            listing(
+                service.db,
+                AdminAudit,
+                lambda r: fields(r, "id admin_id action resource_id reason result ip request_id created_at"),
+                **p,
+                conditions=conditions,
+            ),
         ),
     )

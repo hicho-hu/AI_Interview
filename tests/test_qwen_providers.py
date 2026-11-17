@@ -348,15 +348,15 @@ def test_qwen_voice_questions_and_text_answers_complete_interview(client, monkey
         client.post(
             path + "/turns/" + row["current_question"]["id"] + "/submit",
             headers={**headers, "Idempotency-Key": "qwen-answer"},
-            json={"text": ANSWER},
+            json={"text": ANSWER, "end_session": True},
         )
     )
     result = data(client.get(path + "/report", headers=headers))
     assert result["status"] == "COMPLETED"
     assert result["report"]["model"] == "qwen3.8-omni-flash"
     assert result["report"]["reviews"][0]["evidence"][0] in ANSWER
-    assert calls == ["job", "plan", "decision", "report"]
-    assert len(instances) == 1 and instances[0].closed
+    assert calls == ["job", "plan", "report"]
+    assert len(instances) == 2 and all(instance.closed for instance in instances)
     with rt.db.session() as db:
         logs = db.scalars(select(AICallLog).order_by(AICallLog.created_at)).all()
         assert len(logs) == 5 and all(log.status == "SUCCEEDED" for log in logs)

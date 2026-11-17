@@ -99,7 +99,7 @@ def test_report_preserves_supported_scores_and_partial_assessment(client, scores
         client.post(
             path + "/turns/" + row["current_question"]["id"] + "/submit",
             headers={**headers, "Idempotency-Key": "answer"},
-            json={"text": answer},
+            json={"text": answer, "end_session": True},
         )
     )
     for version in (1, 2):
@@ -137,7 +137,7 @@ def test_report_rejects_unassessed_dimensions_with_assessment_evidence(client):
         client.post(
             path + "/turns/" + row["current_question"]["id"] + "/submit",
             headers={**headers, "Idempotency-Key": "answer"},
-            json={"text": "我先识别重复下发和消息丢失风险，再验证幂等、对账和失败重试。"},
+            json={"text": "我先识别重复下发和消息丢失风险，再验证幂等、对账和失败重试。", "end_session": True},
         )
     )
     result = data(client.get(path + "/report", headers=headers))

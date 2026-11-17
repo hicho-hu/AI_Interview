@@ -13,6 +13,7 @@ from app.core.errors import BusinessError, require
 from app.core.security import new_id, utcnow
 from app.db.models import Interview, MediaAsset, ResumeAsset, Turn
 from app.db.repository import owned
+from app.db.resume_repository import find_named_resume, lock_resume_library
 from app.modules.identity.service import IdentityService
 from app.modules.shared import Service
 
@@ -169,6 +170,14 @@ def inspect_media(data, mime, kind, *, ffprobe_bin="ffprobe"):
 
 
 class MediaService(Service):
+    def upload_credentials(self, asset):
+        from app.db.user_repository import upload_storage_owner
+        from app.infrastructure.storage.sts_service import generate_sts_token
+
+        require(asset.user_id == self.uid, "RESOURCE_NOT_FOUND", "文件不存在", 404)
+        owner_key = upload_storage_owner(self.db, self.uid, asset.object_key)
+        return generate_sts_token(owner_key, asset.object_key, self.rt)
+
     def upload(self, data, resume=False):
         kind = "RESUME" if resume else data.media_type
         IdentityService(self.rt, self.db, self.uid).require_consents("PRIVACY", "TERMS")
@@ -239,6 +248,31 @@ class MediaService(Service):
             )
         if kind == "VIDEO":
             require(data.duration_ms <= 120000, "MEDIA_TOO_LONG", "视频单段最长 2 分钟")
+        if kind == "RESUME":
+            lock_resume_library(self.db, self.uid)
+            existing = find_named_resume(self.db, self.uid, data.filename)
+            if existing:
+                asset = owned(self.db, MediaAsset, existing.asset_id, self.uid)
+                require(
+                    aware(asset.expires_at) > utcnow(),
+                    "RESUME_EXPIRED",
+                    "同名简历已过期，请先删除后重新上传",
+                    409,
+                )
+                if asset.status == "READY":
+                    return {
+                        "asset_id": asset.id,
+                        "resume_id": existing.id,
+                        "reused": True,
+                        "method": "EXISTING",
+                        "upload_url": "",
+                        "headers": {},
+                        "expires_in": 0,
+                    }
+                # An incomplete upload may be retried with a newly exported file.
+                # It has no accepted bytes yet; completing still verifies size and type.
+                asset.size_bytes, asset.mime_type = data.size, data.content_type
+                return {**self.upload_ticket(asset), "resume_id": existing.id}
         asset_id = new_id()
         row = MediaAsset(
             id=asset_id,
@@ -261,6 +295,16 @@ class MediaService(Service):
         )
         self.db.add(row)
         self.db.flush()
+        result = self.upload_ticket(row)
+        if kind == "RESUME":
+            parsed = ResumeAsset(user_id=self.uid, asset_id=row.id)
+            self.db.add(parsed)
+            self.db.flush()
+            result["resume_id"] = parsed.id
+        self.audit("MEDIA_UPLOAD_REQUESTED", row.id)
+        return result
+
+    def upload_ticket(self, row):
         cloud = self.rt.settings.storage_backend == "oss"
         result = {
             "asset_id": row.id,
@@ -273,16 +317,13 @@ class MediaService(Service):
         }
         if cloud:
             result.update(storage_backend="oss", object_key=row.object_key)
-        if kind == "RESUME":
-            parsed = ResumeAsset(user_id=self.uid, asset_id=row.id)
-            self.db.add(parsed)
-            self.db.flush()
-            result["resume_id"] = parsed.id
-        self.audit("MEDIA_UPLOAD_REQUESTED", row.id)
         return result
 
     def complete(self, asset_id, data):
         row = owned(self.db, MediaAsset, asset_id, self.uid)
+        if row.media_type == "RESUME":
+            lock_resume_library(self.db, self.uid)
+            self.db.refresh(row)
         require(aware(row.expires_at) > utcnow(), "MEDIA_EXPIRED", "媒体已过期", 410)
         if row.status == "READY":
             return self.view(row)
@@ -329,9 +370,20 @@ class MediaService(Service):
         row.object_key = self.rt.storage.finalize(row, head["etag"])
         row.checksum, row.etag, row.status = digest, head["etag"], "READY"
         if row.media_type == "RESUME":
+            from app.modules.job_profile.service import ResumeService
+
             parsed = self.db.scalar(select(ResumeAsset).where(ResumeAsset.asset_id == row.id))
             parsed.parse_status = "PROCESSING"
-            parsed.task_id = self.task("PARSE_RESUME", parsed.id).id
+            task = self.task("PARSE_RESUME", parsed.id)
+            parsed.task_id = task.id
+            # Bytes were already fetched and verified above. Index locally in the same request,
+            # avoiding another object download, a worker round-trip and a generative model call.
+            try:
+                result = ResumeService(self.rt, self.db, self.uid, self.rid).parse(parsed, content)
+            except BusinessError as exc:
+                parsed.parse_status, task.status, task.error_code = "FAILED", "FAILED", exc.code
+            else:
+                task.status, task.result_encrypted = "SUCCEEDED", self.encrypt_json(result)
         self.audit("MEDIA_UPLOAD_COMPLETED", row.id)
         return self.view(row)
 
