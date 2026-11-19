@@ -1,7 +1,7 @@
 from pathlib import Path
 from typing import Literal, Optional
 
-from pydantic import AliasChoices, Field, model_validator
+from pydantic import AliasChoices, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -45,6 +45,10 @@ class Settings(BaseSettings):
     tts_input_cost_per_million: int = Field(0, ge=0)
     tts_output_cost_per_million: int = Field(0, ge=0)
     provider_timeout_seconds: float = 30
+    practice_report_timeout_seconds: float = Field(60, ge=10, le=300)
+    practice_report_max_tokens: int = Field(2800, ge=1000, le=8000)
+    practice_explanation_timeout_seconds: float = Field(60, ge=10, le=300)
+    practice_explanation_max_tokens: int = Field(5000, ge=1000, le=10000)
     provider_retry_count: int = Field(2, ge=0, le=3)
     provider_cost_limit_microunits: int = Field(2_000_000, ge=1)
     global_daily_cost_limit_microunits: int = Field(100_000_000, ge=1)
@@ -90,6 +94,22 @@ class Settings(BaseSettings):
     ffprobe_bin: str = "ffprobe"
     task_lease_seconds: int = 900
     github_token: str = Field("", repr=False)
+    question_source_cache_path: Path = Path("var/question-source-cache")
+    question_collection_enabled: bool = True
+    question_sync_enabled: bool = False
+    question_sync_url: str = ""
+    question_sync_client_id: str = Field("local-question-collector", pattern=r"^[A-Za-z0-9_-]{1,80}$")
+    question_sync_token: str = Field("", repr=False)
+    question_sync_receive_keys: dict[str, str] = Field(default_factory=dict, repr=False)
+    question_sync_auto_approve: bool = False
+    question_sync_batch_size: int = Field(80, ge=1, le=100)
+    question_sync_interval_seconds: int = Field(300, ge=60, le=3600)
+    question_sync_ca_file: Optional[Path] = None
+
+    @field_validator("question_sync_ca_file", mode="before")
+    @classmethod
+    def optional_sync_ca_file(cls,value):
+        return None if value == "" else value
 
     @model_validator(mode="after")
     def configuration_guards(self):

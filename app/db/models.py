@@ -271,3 +271,25 @@ define_question_positions(Base.metadata)
 Base.metadata.tables["question_sources"].c.source_type.comment = SOURCE_TYPE_COMMENT
 User.__table__.c.id.default = ColumnDefault(allocate_user_id)
 User.__table__.c.uid.default = ColumnDefault(copy_user_id)
+
+from app.db.question_practice_schema_v1 import define as define_practice  # noqa: E402
+from app.db.question_practice_schema_v1 import practice_media_column  # noqa: E402
+
+define_practice(Base.metadata)
+MediaAsset.practice_session_id = practice_media_column()
+
+from app.db.question_practice_schema_v2 import extend as extend_practice_reports  # noqa: E402
+
+extend_practice_reports(Base.metadata)
+
+from app.db.experience_feedback_schema_v1 import define as define_experience_feedback  # noqa: E402
+
+define_experience_feedback(Base.metadata)
+
+from app.db.question_collection_schema_v1 import define as define_collection_jobs  # noqa: E402
+
+define_collection_jobs(Base.metadata)
+
+from app.db.question_sync_schema_v1 import define as define_question_sync  # noqa: E402
+
+define_question_sync(Base.metadata)

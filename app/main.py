@@ -13,7 +13,21 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm.exc import StaleDataError
 from starlette.exceptions import HTTPException
 
-from app.api import accounts, admin, billing, growth, identity, interviews, jobs, media, ops, question_bank
+from app.api import (
+    accounts,
+    admin,
+    billing,
+    experience,
+    growth,
+    identity,
+    interviews,
+    jobs,
+    media,
+    ops,
+    question_bank,
+    question_practice,
+    question_sync,
+)
 from app.api.v1 import storage as cloud_storage
 from app.core.errors import BusinessError
 from app.core.security import new_id
@@ -161,8 +175,11 @@ def create_app(settings=None, runtime=None):
         interviews.router,
         media.router,
         billing.router,
+        experience.router,
         ops.router,
         question_bank.router,
+        question_practice.router,
+        question_sync.router,
     ):
         app.include_router(router, prefix="/api/v1")
     app.include_router(cloud_storage.router, prefix="/api/v1")

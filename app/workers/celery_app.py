@@ -12,6 +12,7 @@ celery_app.conf.update(
     task_acks_late=True,
     worker_prefetch_multiplier=1,
     task_reject_on_worker_lost=True,
+    task_routes={"question-bank.*": {"queue": "question-bank"}, "question-sync.*": {"queue": "question-sync"}},
     beat_schedule={
         "outbox-pump": {"task": "outbox.pump", "schedule": 2.0},
         "media-retention": {"task": "media.cleanup", "schedule": 3600.0},
@@ -20,8 +21,24 @@ celery_app.conf.update(
             "task": "question-bank.crawl-enabled",
             "schedule": crontab(day_of_week="sun", hour=3, minute=0),
         },
+        "question-bank-five-minute-goal": {
+            "task": "question-bank.collect-target",
+            # A lightweight check each minute honors the persisted 300-second
+            # interval even when a manual kickoff is between Beat ticks.
+            "schedule": 60.0,
+            "options": {"expires": 60},
+        },
+        "question-sync-delivery": {
+            "task": "question-sync.deliver", "schedule": 60.0, "options": {"expires":60},
+        },
     },
 )
+
+if not settings.question_collection_enabled:
+    for name in ("question-bank-weekly", "question-bank-five-minute-goal"):
+        celery_app.conf.beat_schedule.pop(name,None)
+if not settings.question_sync_enabled:
+    celery_app.conf.beat_schedule.pop("question-sync-delivery",None)
 
 
 @celery_app.task(name="outbox.pump", ignore_result=True)
@@ -86,19 +103,42 @@ def expire():
 
 @celery_app.task(name="question-bank.crawl-enabled", ignore_result=True)
 def crawl_enabled_questions():
+    if not settings.question_collection_enabled:
+        return {"status":"HOST_DISABLED"}
     from app.modules.question_bank import QuestionBankService
     from app.runtime import Runtime
 
     rt = Runtime(settings)
     try:
+        from app.db.question_collection_repository import job
+        from app.modules.question_collection import QuestionCollectionService
+
+        with rt.db.session() as db:
+            configured = job(db) is not None
+        if configured:
+            return QuestionCollectionService(rt).run_cycle()
         with rt.db.session() as db:
             QuestionBankService(db, settings.github_token).crawl_enabled("SCHEDULED")
     finally:
         rt.db.engine.dispose()
 
 
+@celery_app.task(name="question-bank.collect-target", ignore_result=True)
+def collect_question_target(force=False):
+    from app.modules.question_collection import QuestionCollectionService
+    from app.runtime import Runtime
+
+    rt = Runtime(settings)
+    try:
+        return QuestionCollectionService(rt).run_cycle(force=force)
+    finally:
+        rt.db.engine.dispose()
+
+
 @celery_app.task(name="question-bank.crawl-source", ignore_result=True)
 def crawl_question_source(source_id):
+    if not settings.question_collection_enabled:
+        return {"status":"HOST_DISABLED"}
     from app.modules.question_bank import QuestionBankService
     from app.runtime import Runtime
 
@@ -106,5 +146,26 @@ def crawl_question_source(source_id):
     try:
         with rt.db.session() as db:
             QuestionBankService(db, settings.github_token).crawl_enabled("MANUAL", [source_id])
+    finally:
+        rt.db.engine.dispose()
+
+
+@celery_app.task(name="question-sync.deliver", ignore_result=True)
+def deliver_question_catalog():
+    if not settings.question_sync_enabled:
+        return {"status":"DISABLED"}
+    from app.modules.question_sync import QuestionSyncSender
+    from app.runtime import Runtime
+
+    rt = Runtime(settings)
+    try:
+        sender = QuestionSyncSender(rt)
+        results = []
+        for step in range(3):
+            result = sender.run_once(force=step > 0)
+            results.append(result)
+            if result["status"] != "ACKED":
+                break
+        return results
     finally:
         rt.db.engine.dispose()

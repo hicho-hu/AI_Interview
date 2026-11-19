@@ -147,6 +147,12 @@ def matches(pid, role):
     result = subprocess.run(["ps", "-p", str(pid), "-o", "command="], capture_output=True, text=True)
     command = result.stdout
     marker = "app.main:app" if role == "api" else "app.workers.celery_app:celery_app"
+    if role == "collector":
+        return str(PYTHON) in command and marker in command and " worker " in command and "--queues=question-bank" in command
+    if role == "sync":
+        return str(PYTHON) in command and marker in command and " worker " in command and "--queues=question-sync" in command
+    if role == "worker" and any(queue in command for queue in ("--queues=question-bank", "--queues=question-sync")):
+        return False
     return str(PYTHON) in command and marker in command and (role == "api" or f" {role} " in command)
 
 
@@ -185,6 +191,16 @@ def start_apps():
             "--loglevel=info",
             "--schedule=" + str(RUN / "celerybeat"),
             "--pidfile=" + str(RUN / "beat.pid"),
+        ],
+        "collector": [
+            "-m", "celery", "-A", "app.workers.celery_app:celery_app", "worker",
+            "--loglevel=info", "--pool=threads", "--concurrency=1", "--queues=question-bank",
+            "--hostname=question-bank@%h", "--pidfile=" + str(RUN / "collector.pid"),
+        ],
+        "sync": [
+            "-m", "celery", "-A", "app.workers.celery_app:celery_app", "worker",
+            "--loglevel=info", "--pool=threads", "--concurrency=1", "--queues=question-sync",
+            "--hostname=question-sync@%h", "--pidfile=" + str(RUN / "sync.pid"),
         ],
     }
     env = dict(os.environ, TASK_MODE="worker", PYTHONDONTWRITEBYTECODE="1", PYTHONUNBUFFERED="1")
@@ -245,7 +261,7 @@ def run():
     wait_until(
         lambda: bool(celery_app.control.inspect(destination=[destination], timeout=2).ping()), "Worker"
     )
-    for role in ("api", "worker", "beat"):
+    for role in ("api", "worker", "beat", "collector", "sync"):
         if not matches(state[role]["pid"], role):
             raise RuntimeError(f"{role} 已退出，请检查 {LOGS / (role + '.log')}")
     print("\n启动完成：MySQL / Redis / API / Worker / Beat", flush=True)

@@ -93,6 +93,8 @@ def export_data(request: Request, db=Depends(db_session, scope="function"), user
                 "interviews": "/api/v1/interviews",
                 "usage": "/api/v1/billing/usage",
                 "orders": "/api/v1/billing/orders",
+                "question_practice": "/api/v1/question-practice/sessions",
+                "experience_feedback": "/api/v1/experience-feedback",
             },
         },
     )

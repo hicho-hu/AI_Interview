@@ -138,6 +138,9 @@ class ReportService(Service):
         )
         self.db.add(report)
         transition(row, "COMPLETED")
+        from app.modules.question_practice.entitlements import PracticeEntitlements
+
+        PracticeEntitlements(self.rt, self.db, self.uid, self.rid).reward_interview(row)
         row.failure_code = None
         self.db.flush()
         return {"report_id": report.id, "version": version, "status": "COMPLETED"}

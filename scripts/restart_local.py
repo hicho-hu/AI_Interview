@@ -10,7 +10,7 @@ from scripts.start_local import STATE, main, matches
 
 def restart():
     state = json.loads(STATE.read_text()) if STATE.exists() else {}
-    for role in ("beat", "worker", "api"):
+    for role in ("beat", "sync", "collector", "worker", "api"):
         pid = state.get(role, {}).get("pid")
         if not matches(pid, role):
             continue

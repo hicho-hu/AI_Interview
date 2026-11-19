@@ -84,7 +84,7 @@ class Runtime:
             )
         # Report jobs already have durable retries in the outbox. Nesting a full
         # retry loop here can regenerate the same large report nine times.
-        retry_count = 0 if operation == "report" else self.settings.provider_retry_count
+        retry_count = 0 if operation in ("report", "practice_report", "practice_explanation") else self.settings.provider_retry_count
         for attempt in range(retry_count + 1):
             require(
                 not self.cache.get("provider:cooldown"),

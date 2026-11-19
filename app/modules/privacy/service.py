@@ -65,6 +65,16 @@ class PrivacyService(Service):
         self.audit("INTERVIEW_DATA_DELETED", row.id)
 
     def erase_user(self, task_id):
+        from app.db.question_practice_repository import table
+        from app.modules.experience.service import ExperienceService
+
+        ExperienceService(self.rt, self.db, self.uid).erase()
+
+        sessions = table("question_practice_sessions")
+        self.db.execute(sessions.update().where(sessions.c.user_id == self.uid).values(
+            status="CANCELLED", content_encrypted=self.encrypt_json({}), report_encrypted=None, updated_at=utcnow()))
+        memberships = table("membership_grants")
+        self.db.execute(memberships.update().where(memberships.c.user_id == self.uid).values(status="REVOKED", updated_at=utcnow()))
         for asset in self.db.scalars(select(MediaAsset).where(MediaAsset.user_id == self.uid)):
             self.rt.storage.delete(asset.object_key)
             asset.status, asset.deleted_at = "DELETED", utcnow()
@@ -101,5 +111,6 @@ class PrivacyService(Service):
             account.auth_version += 1
         user = self.db.get(User, self.uid)
         user.nickname, user.openid_hash, user.status, user.credits = "[已删除]", new_id(), "DELETED", 0
+        self.db.execute(delete(Idempotency).where(Idempotency.user_id == self.uid))
         self.audit("USER_DATA_DELETED", user.id)
         return {"deleted": True}

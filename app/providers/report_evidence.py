@@ -6,7 +6,7 @@ import re
 from app.core.errors import require
 
 
-def prepare_report_evidence(payload, schema):
+def prepare_report_evidence(payload, schema, definitions=("Dimension", "Review")):
     request, contract = copy.deepcopy(payload), copy.deepcopy(schema)
     catalog: dict[str, tuple[str, str]] = {}
     for turn_index, turn in enumerate(request["turns"], 1):
@@ -20,7 +20,7 @@ def prepare_report_evidence(payload, schema):
                     catalog[reference] = (turn["turn_id"], quote)
                     segments.append({"evidence_id": reference, "text": quote})
         turn["answer_segments"] = segments
-    for definition in ("Dimension", "Review"):
+    for definition in definitions:
         evidence = contract["$defs"][definition]["properties"]["evidence"]
         if catalog:
             evidence["items"] = {"type": "string", "enum": list(catalog)}
@@ -29,9 +29,9 @@ def prepare_report_evidence(payload, schema):
     return request, contract, catalog
 
 
-def resolve_report_evidence(data, catalog):
+def resolve_report_evidence(data, catalog, collections=("reviews", "dimensions")):
     require(isinstance(data, dict), "AI_OUTPUT_INVALID", "报告结构无效", 502)
-    for collection in ("reviews", "dimensions"):
+    for collection in collections:
         items = data.get(collection)
         require(isinstance(items, list), "AI_OUTPUT_INVALID", "报告点评或维度结构无效", 502)
         for item in items:
@@ -55,4 +55,27 @@ def resolve_report_evidence(data, catalog):
                 )
                 quotes.append(quote)
             item["evidence"] = list(dict.fromkeys(quotes))
+    return data
+
+
+def prepare_followup_evidence(payload, schema):
+    request = copy.deepcopy(payload)
+    for index, turn in enumerate(request["turns"], 1):
+        turn["turn_id"] = f"R{turn.get('round_no', index)}"
+    request, contract, catalog = prepare_report_evidence(request, schema, definitions=())
+    last_turn = request["turns"][-1]["turn_id"]
+    catalog = {key: value for key, value in catalog.items() if value[0] == last_turn}
+    require(catalog, "AI_OUTPUT_INVALID", "本轮回答缺少可引用内容", 502)
+    contract["properties"]["answer_evidence"] = {
+        "type": "string", "enum": list(catalog), "description": "仅选择最后一轮回答的一个evidence_id",
+    }
+    return request, contract, catalog
+
+
+def resolve_followup_evidence(data, catalog):
+    require(isinstance(data, dict), "AI_OUTPUT_INVALID", "追问结构无效", 502)
+    reference = data.get("answer_evidence")
+    require(isinstance(reference, str) and reference in catalog,
+            "AI_OUTPUT_INVALID", "追问引用了未知证据或其他轮次的回答", 502)
+    data["answer_evidence"] = catalog[reference][1]
     return data

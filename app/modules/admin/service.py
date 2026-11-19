@@ -27,7 +27,7 @@ from app.modules.billing.service import BillingService, credit_balances
 from app.modules.interview.service import InterviewService
 from app.modules.shared import Service, dump
 
-PRODUCT_FIELDS = "id code version name kind amount_minor original_minor credits interview_credits validity_days currency description status published_at created_at"
+PRODUCT_FIELDS = "id code version name kind amount_minor original_minor credits interview_credits vip_days validity_days currency description status published_at created_at"
 ORDER_FIELDS = "id user_id product_code amount_minor credits currency status paid_at refunded_at provider_trade_no created_at"
 QUALITY_FIELDS = "id interview_id assignee_id created_by reason status tags conclusion created_at"
 
@@ -80,6 +80,7 @@ class AdminService(Service):
         return result
 
     def user_detail(self, uid):
+        from app.modules.membership.service import MembershipService
         row = self.get(User, uid)
         uid = row.id
         self.audit("USER_VIEW", uid)
@@ -88,6 +89,7 @@ class AdminService(Service):
             **fields(row, "id status credits created_at"),
             "uid": str(row.uid),
             **credit_balances(self.db, row),
+            "membership": MembershipService(self.rt, self.db, uid).view(),
             "nickname": mask(row.nickname),
             "consents": [fields(c, "id consent_type policy_version revoked_at created_at") for c in consents],
             "interviews": interview_list(self.db, "", None, None, 1, 10, uid),
@@ -115,6 +117,14 @@ class AdminService(Service):
         billing = BillingService(self.rt, self.db, uid)
         user = billing.lock_user()
         require(user and user.status == "ACTIVE", "USER_INVALID_STATE", "仅能给正常账号补发权益", 409)
+        if data.mode == "VIP":
+            from app.modules.membership.service import MembershipService
+
+            grant_id = new_id()
+            membership = MembershipService(self.rt, self.db, uid).grant(data.quantity, "admin:" + grant_id)
+            self.audit("VIP_GRANTED", uid, data.reason)
+            return {"id": grant_id, "user_id": uid, "user_uid": str(user.uid), "mode": "VIP", "quantity": data.quantity,
+                    "membership": membership, "status": "GRANTED"}
         billing.change_balance(data.mode, data.quantity)
         entry = billing.ledger(
             "ADMIN_GRANT", {data.mode: data.quantity}, "GRANTED", "admin-grant:" + new_id()

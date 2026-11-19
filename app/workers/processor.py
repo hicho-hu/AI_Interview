@@ -138,6 +138,14 @@ def process_task(rt, task_id):
 def dispatch(rt, db, task, svc):
     args = rt, db, task.user_id, task.request_id
     kind, entity_id = task.event_type, task.aggregate_id
+    if kind == "GENERATE_PRACTICE_REPORT":
+        from app.modules.question_practice.service import QuestionPracticeService
+
+        return QuestionPracticeService(*args).generate_report(entity_id, task.id)
+    if kind == "GENERATE_PRACTICE_EXPLANATION":
+        from app.modules.question_practice.explanation import PracticeExplanationService
+
+        return PracticeExplanationService(*args).generate(entity_id, task.id)
     if kind == "PARSE_JOB":
         row = db.get(JobProfile, entity_id)
         return JobService(*args).parse(row) if row else {"deleted": True}
@@ -173,6 +181,10 @@ def dispatch(rt, db, task, svc):
 
 def mark_failed(rt, db, task):
     row = None
+    if task.event_type == "GENERATE_PRACTICE_REPORT":
+        from app.modules.question_practice.service import QuestionPracticeService
+
+        QuestionPracticeService(rt, db, task.user_id, task.request_id).mark_report_failed(task.aggregate_id, task.id)
     if task.event_type == "PREPARE_INTERVIEW":
         row = db.get(Interview, task.aggregate_id)
         if row and row.status == "PREPARING":
@@ -209,7 +221,19 @@ def retry_task(rt, db, task, user_id):
     if task.status in ("PENDING", "QUEUED", "RUNNING", "RETRYING", "SUCCEEDED"):
         return {"task_id": task.id, "status": task.status}
     require(task.status == "FAILED", "TASK_INVALID_STATE", "仅失败任务可重试", 409)
-    if task.event_type == "PREPARE_INTERVIEW":
+    if task.event_type == "GENERATE_PRACTICE_REPORT":
+        from types import SimpleNamespace
+
+        from app.db import question_practice_repository as practice_repo
+
+        row = practice_repo.owned_session(db, task.aggregate_id, user_id, lock=True)
+        require(row["status"] == "REPORT_FAILED" and row["report_task_id"] == task.id,
+                "PRACTICE_INVALID_STATE", "本次复盘不可重试", 409)
+        state = SimpleNamespace(status=row["status"])
+        transition(state, "FINISHING")
+        table = practice_repo.table("question_practice_sessions")
+        db.execute(table.update().where(table.c.id == row["id"]).values(status=state.status, updated_at=utcnow()))
+    elif task.event_type == "PREPARE_INTERVIEW":
         row = db.get(Interview, task.aggregate_id)
         require(not row.deleted_at and row.status == "FAILED", "INTERVIEW_INVALID_STATE", "面试不可重试", 409)
         BillingService(rt, db, user_id).reserve(row.id, retry=True)

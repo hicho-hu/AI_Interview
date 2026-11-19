@@ -1,11 +1,17 @@
+import hashlib
+from types import SimpleNamespace
+
+import pytest
 from sqlalchemy import create_engine, update
 from sqlalchemy.orm import Session
 
+from app.core.errors import BusinessError
 from app.core.security import utcnow
 from app.db import question_bank_repository as catalog
 from app.db.models import Base
 from app.db.question_catalog_data_v1 import company_rows, position_rows
 from app.modules.question_bank import QuestionBankService, hash_text, question_candidates
+from app.modules.question_company_evidence import company_evidence
 from tests.conftest import interview, job, login
 
 
@@ -78,6 +84,97 @@ description: How to answer questions from metadata?
 SELECT 'Why does this code contain a question?';
 """
     assert question_candidates(document) == ["Explain how transactions guarantee data consistency."]
+
+
+def test_source_question_patterns_extract_explicit_prompts_and_keep_company_sections():
+    document = """## 华为面试
+1. 线程安全的理解
+2. 微服务应该监控哪些指标
+为什么需要这些指标，这是答案内容。
+```python
+3. 这行代码不应成为面试题
+```
+## 阿里巴巴面试
+- 分布式事务的保证
+- 项目介绍
+"""
+    options = {"question_patterns": [r"^\s*(?:\d+\.\s+|[-*+]\s+)(.+)$"], "question_min_length": 6}
+    assert question_candidates(document, options) == ["线程安全的理解", "微服务应该监控哪些指标", "分布式事务的保证"]
+    claims = company_evidence(document, company_rows(), options)
+    assert claims[hash_text("线程安全的理解")]["companies"] == ["华为"]
+    assert claims[hash_text("分布式事务的保证")]["companies"] == ["阿里巴巴"]
+    assert question_candidates("答案里为什么会有问号？", options) == []
+
+
+def test_source_question_label_pattern_excludes_answer_rhetorical_questions():
+    document = """**问题：** TCP和UDP的区别？
+**答案：** 因为两种协议用途不同，为什么会有此区别？
+**为什么使用跳表：**
+**问题：** 简述Redis主从复制的过程
+"""
+    options = {"question_patterns": [r"^\s*\*\*问题[：:]\*\*\s*(.+)$"], "question_min_length": 6}
+    assert question_candidates(document, options) == ["TCP和UDP的区别？", "简述Redis主从复制的过程"]
+
+
+def test_github_crawl_fetches_only_changed_public_documents_with_blob_verification(tmp_path):
+    engine = setup_bank(tmp_path)
+    raw = "### Q1: Redis 缓存穿透和缓存击穿如何治理？".encode()
+    digest = hashlib.sha1(b"blob " + str(len(raw)).encode() + b"\0" + raw).hexdigest()
+    tree = {
+        "sha": "tree-revision",
+        "tree": [
+            {"type": "blob", "path": "已有.md", "sha": "unchanged"},
+            {"type": "blob", "path": "百度 面经.md", "sha": digest},
+            {"type": "blob", "path": "LICENSE", "sha": "license"},
+        ],
+    }
+    calls = []
+
+    def request(url, headers=None):
+        calls.append((url, headers))
+        return SimpleNamespace(json=lambda: tree) if len(calls) == 1 else SimpleNamespace(content=raw)
+
+    try:
+        with Session(engine) as db:
+            service = QuestionBankService(db, github_token="private-token")
+            source = service.add_source(source_payload())
+            source["cursor_json"] = {"files": {"已有.md": "unchanged"}}
+            service._request = request
+            records, cursor = service._github_records(source)
+            assert len(calls) == 2
+            assert calls[0][1]["Authorization"] == "Bearer private-token"
+            assert calls[1] == (
+                "https://raw.githubusercontent.com/example/interview-questions/main/"
+                "%E7%99%BE%E5%BA%A6%20%E9%9D%A2%E7%BB%8F.md",
+                None,
+            )
+            assert records[0]["text"] == raw.decode()
+            assert records[0]["revision"] == digest
+            assert cursor["files"] == {"已有.md": "unchanged", "百度 面经.md": digest}
+            source["cursor_json"] = cursor
+            calls.clear()
+            assert service._github_records(source)[0] == []
+            assert len(calls) == 1
+    finally:
+        engine.dispose()
+
+
+def test_github_crawl_rejects_body_that_does_not_match_discovered_revision(tmp_path):
+    engine = setup_bank(tmp_path)
+    tree = {"sha": "tree-revision", "tree": [{"type": "blob", "path": "questions.md", "sha": "old-blob"}]}
+    try:
+        with Session(engine) as db:
+            service = QuestionBankService(db)
+            source = service.add_source(source_payload())
+            service._request = lambda url, headers=None: (
+                SimpleNamespace(json=lambda: tree) if "api.github.com" in url else SimpleNamespace(content=b"changed")
+            )
+            with pytest.raises(BusinessError) as error:
+                service._github_records(source)
+            assert error.value.code == "QUESTION_SOURCE_CHANGED"
+            assert source["cursor_json"] == {}
+    finally:
+        engine.dispose()
 
 
 def test_question_crawl_requires_verified_commercial_license_and_is_idempotent(tmp_path):

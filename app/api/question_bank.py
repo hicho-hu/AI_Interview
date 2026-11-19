@@ -2,9 +2,9 @@
 
 from fastapi import APIRouter, Depends, Query, Request
 
-from app.api.dependencies import db_session, ok
-from app.core.errors import require
+from app.api.dependencies import current_user, db_session, ok, service
 from app.db import question_bank_repository as repo
+from app.modules.question_practice.service import QuestionPracticeService
 from app.schemas.contracts import Envelope
 
 router = APIRouter(prefix="/question-bank", tags=["公司与岗位题库"])
@@ -28,7 +28,11 @@ def company_questions(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     db=Depends(db_session, scope="function"),
+    user=Depends(current_user),
 ):
-    company = repo.get_company(db, company_id)
-    require(company and company["status"] == "ACTIVE", "COMPANY_NOT_FOUND", "公司不存在", 404)
-    return ok(request, repo.public_company_questions(db, company["id"], position_code, page, page_size))
+    return ok(
+        request,
+        service(QuestionPracticeService, request, db, user).questions(
+            company_id, position_code, page, page_size
+        ),
+    )

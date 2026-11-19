@@ -39,6 +39,7 @@ from app.modules.billing.service import BillingService
 from app.modules.media.storage_status import storage_status
 from app.schemas import admin as schema
 from app.schemas.contracts import Envelope
+from app.schemas.question_practice import PracticeRulesUpdate
 
 router = APIRouter(prefix="/admin", tags=["运营管理后台"])
 
@@ -68,6 +69,55 @@ def access(permission):
 
 def svc(request: Request, db=Depends(db_session, scope="function"), admin=Depends(current_admin)):
     return AdminService(request.app.state.runtime, db, admin, request)
+
+
+@router.get("/experience-feedback", response_model=Envelope, dependencies=[Depends(access("question:read"))])
+def experience_feedback(request: Request, page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100), service=Depends(svc)):
+    from app.db import experience_feedback_repository as repository
+    from app.modules.experience.service import ExperienceService
+
+    rows, total = repository.listing(service.db, page, page_size)
+    renderer = ExperienceService(service.rt, service.db)
+    return ok(request, {"items": [renderer.view(row) for row in rows], "total": total, "page": page, "page_size": page_size})
+
+
+@router.get(
+    "/question-bank/practice-rules", response_model=Envelope, dependencies=[Depends(access("question:read"))]
+)
+def practice_rules(request: Request, service=Depends(svc)):
+    from app.modules.question_practice.entitlements import PracticeEntitlements
+
+    return ok(request, PracticeEntitlements(service.rt, service.db).rules())
+
+
+@router.get("/question-bank/collection", response_model=Envelope, dependencies=[Depends(access("question:read"))])
+def question_collection_status(request: Request):
+    from app.modules.question_collection import QuestionCollectionService
+
+    return ok(request, QuestionCollectionService(request.app.state.runtime).status())
+
+
+@router.get("/question-bank/sync", response_model=Envelope, dependencies=[Depends(access("question:read"))])
+def question_sync_status(request: Request):
+    from app.modules.question_sync import QuestionSyncSender
+
+    return ok(request,QuestionSyncSender(request.app.state.runtime).status())
+
+
+@router.put(
+    "/question-bank/practice-rules", response_model=Envelope, dependencies=[Depends(access("question:write"))]
+)
+def configure_practice_rules(
+    data: PracticeRulesUpdate, request: Request, idempotency_key: str = Header(...), service=Depends(svc)
+):
+    from app.modules.question_practice.entitlements import PracticeEntitlements
+
+    def configure():
+        result = PracticeEntitlements(service.rt, service.db).configure(data)
+        service.audit("PRACTICE_RULES_UPDATED", "default", data.reason)
+        return result
+
+    return ok(request, service.idem("practice:rules", idempotency_key, data.model_dump(), configure))
 
 
 @router.get("/storage/status", response_model=Envelope, dependencies=[Depends(access("system:read"))])

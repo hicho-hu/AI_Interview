@@ -1,5 +1,5 @@
 -- AI 模拟面试服务：MySQL 8.4 全新建库 SQL（含中文表注释和全部字段注释）
--- 当前结构对应 Alembic 版本 i8d2f0a14637，包含 50 张业务表和 1 张迁移版本表。
+-- 当前结构对应 Alembic 版本 m2b6d4e58a71，包含 62 张业务表和 1 张迁移版本表。
 -- 仅在空数据库中执行；已有数据库请使用 alembic upgrade head；不要直接执行本建库 SQL。
 -- 不包含业务数据或凭证；ID、状态及时间等 ORM 客户端默认值由应用写入。
 -- 示例：mysql --default-character-set=utf8mb4 -h 127.0.0.1 -u root AI_Interview < docs/sql/ai_interview_mysql.sql
@@ -78,6 +78,45 @@ CREATE TABLE payment_channel_configs (
 
 CREATE INDEX ix_payment_channel_configs_created_at ON payment_channel_configs (created_at);
 
+CREATE TABLE question_collection_jobs (
+    id VARCHAR(40) NOT NULL COMMENT '系统采集计划标识，如big-tech-cn；非用户私有资源',
+    enabled BOOL NOT NULL COMMENT '是否启用定时采集；达到目标后自动关闭',
+    interval_seconds INTEGER NOT NULL COMMENT '两轮采集启动间隔，单位秒；默认300秒即5分钟',
+    target_count INTEGER NOT NULL COMMENT '停止采集的去重有效中文大厂题目总数，单位道；默认5001',
+    company_codes_json JSON NOT NULL COMMENT '目标公司编码数组，关联interview_companies.code；仅有明确公司关联的题目计数',
+    status VARCHAR(24) NOT NULL COMMENT '计划状态：WAITING=等待，RUNNING=采集中，TARGET_REACHED=已达目标，DISABLED=未启用',
+    last_count INTEGER NOT NULL COMMENT '最近统计的有效题目数量，单位道；不重复计算多公司关联',
+    discovery_cursor INTEGER NOT NULL COMMENT '开源来源自动发现游标，用于轮换检索词与页码，避免重复停留在首页',
+    batch_sources INTEGER NOT NULL COMMENT '每轮最多处理的数据源数量，单位个；控制负载与运行时间',
+    discovery_enabled BOOL NOT NULL COMMENT '是否自动发现并登记具有允许许可证的公开中文面经仓库',
+    lease_token VARCHAR(36) COMMENT '本轮执行租约令牌UUID；防止旧执行实例覆盖新一轮状态',
+    lease_until DATETIME(6) COMMENT '本轮执行租约到期时间UTC；异常退出后可重新接管',
+    last_started_at DATETIME(6) COMMENT '最近一轮启动时间UTC',
+    last_finished_at DATETIME(6) COMMENT '最近一轮结束时间UTC',
+    next_run_at DATETIME(6) COMMENT '下一轮允许启动时间UTC',
+    summary_json JSON NOT NULL COMMENT '最近运行摘要JSON，含新增数、语言过滤数、来源运行结果和历史英文下线数',
+    last_error VARCHAR(1000) COMMENT '最近一轮的错误摘要；不含凭证与用户私人数据',
+    created_at DATETIME(6) NOT NULL COMMENT '计划创建时间UTC',
+    updated_at DATETIME(6) NOT NULL COMMENT '计划最后更新时间UTC',
+    PRIMARY KEY (id),
+    CONSTRAINT ck_collection_job_limits CHECK (interval_seconds >= 60 AND target_count > 0 AND batch_sources BETWEEN 1 AND 30)
+)ENGINE=InnoDB CHARSET=utf8mb4 COMMENT='中文大厂面试题持续采集计划，持久化定时规则、去重目标、进度与防重入租约；题目仍按原审核规则发布' COLLATE utf8mb4_0900_bin;
+
+CREATE TABLE question_practice_rules (
+    id VARCHAR(36) NOT NULL COMMENT '业务记录ID（UUID）',
+    created_at DATETIME(6) NOT NULL COMMENT '创建时间（UTC）',
+    updated_at DATETIME(6) NOT NULL COMMENT '最后更新时间（UTC）',
+    version INTEGER NOT NULL COMMENT '规则版本号，每次管台变更递增；会话保存创建时规则快照',
+    enabled BOOL NOT NULL COMMENT '是否开放大厂真题实操板块',
+    free_question_limit INTEGER NOT NULL COMMENT '非VIP基础可解锁不同题目数，单位道；全账号累计，不按天重置',
+    interview_reward INTEGER NOT NULL COMMENT '每完成一次有有效回答的模拟面试奖励解锁次数，单位次；0=不奖励',
+    max_rounds INTEGER NOT NULL COMMENT '单题总作答轮数，包含首问及追问；1至3轮',
+    vip_all_questions BOOL NOT NULL COMMENT '有效VIP是否可以解锁全部已发布真题',
+    voice_enabled BOOL NOT NULL COMMENT '是否开放真题语音作答及转写',
+    PRIMARY KEY (id),
+    CONSTRAINT ck_practice_rules_limits CHECK (free_question_limit >= 0 AND interview_reward >= 0 AND max_rounds BETWEEN 1 AND 3)
+)ENGINE=InnoDB CHARSET=utf8mb4 COMMENT='大厂真题实操全局规则；固定default记录，由管台维护且写入审计' COLLATE utf8mb4_0900_bin;
+
 CREATE TABLE question_sources (
     id VARCHAR(36) NOT NULL COMMENT '来源配置主键 ID',
     name VARCHAR(200) NOT NULL COMMENT '数据源名称',
@@ -103,6 +142,47 @@ CREATE TABLE question_sources (
     PRIMARY KEY (id),
     UNIQUE (source_url_hash)
 )ENGINE=InnoDB CHARSET=utf8mb4 COMMENT='经许可登记的面试题采集来源与增量游标' COLLATE utf8mb4_0900_bin;
+
+CREATE TABLE question_sync_entities (
+    id VARCHAR(36) NOT NULL COMMENT '云端同步管理实体UUID',
+    entity_key VARCHAR(120) NOT NULL COMMENT '云端实体稳定键；防止多个采集端争抢同一实体',
+    client_id VARCHAR(80) NOT NULL COMMENT '首次创建实体的采集客户端编码，为同步管理所有者',
+    remote_hash VARCHAR(64) NOT NULL COMMENT '最近应用后云端实体与关联快照SHA256；人工改变后保护不覆盖',
+    created_at DATETIME(6) NOT NULL COMMENT '创建时间，UTC，精度微秒',
+    updated_at DATETIME(6) NOT NULL COMMENT '最后更新时间，UTC，精度微秒',
+    PRIMARY KEY (id),
+    UNIQUE (entity_key)
+)ENGINE=InnoDB CHARSET=utf8mb4 COMMENT='云端同步实体归属与乐观冲突基线；已有人工数据不接管' COLLATE utf8mb4_0900_bin;
+
+CREATE TABLE question_sync_receipts (
+    id VARCHAR(36) NOT NULL COMMENT '云端批次回执UUID',
+    client_id VARCHAR(80) NOT NULL COMMENT '经过独立凭证认证的采集客户端编码',
+    batch_id VARCHAR(36) NOT NULL COMMENT '本地发送批次UUID，同一客户端内唯一',
+    request_hash VARCHAR(64) NOT NULL COMMENT '云端接收规范JSON的SHA256，同批次不同内容拒绝',
+    response_json JSON NOT NULL COMMENT '同事务提交的批次回执JSON，重复请求原样返回',
+    created_at DATETIME(6) NOT NULL COMMENT '创建时间，UTC，精度微秒',
+    updated_at DATETIME(6) NOT NULL COMMENT '最后更新时间，UTC，精度微秒',
+    PRIMARY KEY (id),
+    CONSTRAINT uq_question_sync_receipt UNIQUE (client_id, batch_id)
+)ENGINE=InnoDB CHARSET=utf8mb4 COMMENT='云端题库同步幂等回执，按客户端隔离；不包含同步密钥' COLLATE utf8mb4_0900_bin;
+
+CREATE TABLE question_sync_targets (
+    id VARCHAR(36) NOT NULL COMMENT '本地同步目标UUID，不关联用户账号',
+    endpoint_url VARCHAR(1000) NOT NULL COMMENT '云端题库批量接收HTTPS接口地址，不含凭证',
+    destination_hash VARCHAR(64) NOT NULL COMMENT '接收地址与采集客户端编码的SHA256，用于目标去重',
+    client_id VARCHAR(80) NOT NULL COMMENT '采集客户端稳定编码，与云端独立接收凭证关联',
+    enabled BOOL NOT NULL COMMENT '是否启用此目标的增量发送',
+    status VARCHAR(24) NOT NULL COMMENT '发送状态：IDLE=待同步，SENDING=发送中，RETRYING=失败待重试',
+    lease_token VARCHAR(36) COMMENT '本轮发送租约UUID，防止旧执行覆盖新执行',
+    lease_until DATETIME(6) COMMENT '发送租约到期时间，UTC，精度微秒',
+    next_attempt_at DATETIME(6) COMMENT '下一次发送或重试时间，UTC，精度微秒',
+    last_error VARCHAR(100) COMMENT '最近失败的安全错误码，不保存响应正文或凭证',
+    summary_json JSON NOT NULL COMMENT '最近同步摘要JSON，含批次及接收、保留、冲突数量',
+    created_at DATETIME(6) NOT NULL COMMENT '创建时间，UTC，精度微秒',
+    updated_at DATETIME(6) NOT NULL COMMENT '最后更新时间，UTC，精度微秒',
+    PRIMARY KEY (id),
+    UNIQUE (destination_hash)
+)ENGINE=InnoDB CHARSET=utf8mb4 COMMENT='本地题库云端同步目标、断点及发送租约；凭证仅保存在环境配置' COLLATE utf8mb4_0900_bin;
 
 CREATE TABLE revoked_tokens (
     jti VARCHAR(36) NOT NULL COMMENT '被撤销 JWT 的唯一标识，用于拦截该令牌',
@@ -366,6 +446,7 @@ CREATE TABLE product_skus (
     created_by VARCHAR(36) NOT NULL COMMENT '创建管理员 ID',
     published_at DATETIME(6) COMMENT '发布时间（UTC）',
     interview_credits JSON COMMENT '按面试类型发放的次数：TEXT=文字、VOICE=语音、VIDEO=视频；NULL=历史通用次数套餐',
+    vip_days INTEGER NOT NULL COMMENT '购买商品后发放的VIP有效天数，单位天；0=不含VIP，按订单快照发放' DEFAULT '0',
     PRIMARY KEY (id),
     CONSTRAINT uq_product_sku_version UNIQUE (code, version),
     FOREIGN KEY(created_by) REFERENCES admin_users (id)
@@ -441,6 +522,35 @@ CREATE TABLE question_items (
 )ENGINE=InnoDB CHARSET=utf8mb4 COMMENT='经许可采集并经审核后用于模拟面试的题目及来源快照' COLLATE utf8mb4_0900_bin;
 
 CREATE INDEX ix_question_items_match ON question_items (status, question_type, difficulty);
+
+CREATE TABLE question_sync_batches (
+    id VARCHAR(36) NOT NULL COMMENT '本地发送批次UUID，同时作为云端幂等批次号',
+    target_id VARCHAR(36) NOT NULL COMMENT '发送目标UUID，关联question_sync_targets.id',
+    payload_json JSON NOT NULL COMMENT '冻结的题库公开数据批次JSON，不含用户信息、账号或凭证',
+    request_hash VARCHAR(64) NOT NULL COMMENT '冻结批次规范JSON的SHA256，云端回执必须一致',
+    status VARCHAR(16) NOT NULL COMMENT '批次状态：PENDING=待发送或重试，ACKED=云端已确认',
+    retry_count INTEGER NOT NULL COMMENT '失败重试次数，单位次',
+    receipt_json JSON COMMENT '云端确认回执JSON，仅记录实体键、结果和计数',
+    created_at DATETIME(6) NOT NULL COMMENT '创建时间，UTC，精度微秒',
+    updated_at DATETIME(6) NOT NULL COMMENT '最后更新时间，UTC，精度微秒',
+    PRIMARY KEY (id),
+    FOREIGN KEY(target_id) REFERENCES question_sync_targets (id)
+)ENGINE=InnoDB CHARSET=utf8mb4 COMMENT='本地持久化发送批次；断网或确认丢失时重放同一批次，不重复建题' COLLATE utf8mb4_0900_bin;
+
+CREATE INDEX ix_question_sync_pending ON question_sync_batches (target_id, status, created_at);
+
+CREATE TABLE question_sync_states (
+    id VARCHAR(36) NOT NULL COMMENT '本地实体同步确认状态UUID',
+    target_id VARCHAR(36) NOT NULL COMMENT '同步目标UUID，关联question_sync_targets.id',
+    entity_key VARCHAR(120) NOT NULL COMMENT '实体稳定键：类型与来源哈希、题目哈希或公司岗位编码',
+    payload_hash VARCHAR(64) NOT NULL COMMENT '云端已确认的本地公开实体快照SHA256；确认后才推进',
+    status VARCHAR(24) NOT NULL COMMENT '确认结果：APPLIED=已写入，PRESERVED=保留云端已有数据，CONFLICT=云端人工变更冲突',
+    created_at DATETIME(6) NOT NULL COMMENT '创建时间，UTC，精度微秒',
+    updated_at DATETIME(6) NOT NULL COMMENT '最后更新时间，UTC，精度微秒',
+    PRIMARY KEY (id),
+    CONSTRAINT uq_question_sync_state UNIQUE (target_id, entity_key),
+    FOREIGN KEY(target_id) REFERENCES question_sync_targets (id)
+)ENGINE=InnoDB CHARSET=utf8mb4 COMMENT='本地逐实体增量同步确认清单；关联变化也进入快照，不依赖更新时间游标' COLLATE utf8mb4_0900_bin;
 
 CREATE TABLE reconciliation_batches (
     id VARCHAR(36) NOT NULL COMMENT '记录唯一标识（UUID）',
@@ -527,6 +637,25 @@ CREATE INDEX ix_interviews_status ON interviews (status);
 
 CREATE INDEX ix_interviews_user_created ON interviews (user_id, created_at);
 
+CREATE TABLE membership_grants (
+    id VARCHAR(36) NOT NULL COMMENT '业务记录ID（UUID）',
+    created_at DATETIME(6) NOT NULL COMMENT '创建时间（UTC）',
+    updated_at DATETIME(6) NOT NULL COMMENT '最后更新时间（UTC）',
+    user_id BIGINT NOT NULL COMMENT '所属用户数字ID，关联users.id；从10000000开始',
+    level VARCHAR(16) NOT NULL COMMENT '会员等级：VIP；普通用户无有效会员发放记录',
+    days INTEGER NOT NULL COMMENT '发放VIP有效天数，单位天；同用户按发放时间顺序叠加',
+    source_key VARCHAR(120) NOT NULL COMMENT '发放幂等键，订单使用order:订单ID，人工使用admin:请求ID',
+    order_id VARCHAR(36) COMMENT '购买来源订单ID，关联orders.id；人工发放为空',
+    status VARCHAR(16) NOT NULL COMMENT '会员发放状态：ACTIVE=有效发放，REVOKED=已撤销；退款撤销后重算到期时间',
+    PRIMARY KEY (id),
+    CONSTRAINT ck_membership_days_positive CHECK (days > 0),
+    FOREIGN KEY(user_id) REFERENCES users (id),
+    UNIQUE (source_key),
+    FOREIGN KEY(order_id) REFERENCES orders (id)
+)ENGINE=InnoDB CHARSET=utf8mb4 COMMENT='VIP权益发放明细；按未撤销记录计算有效期，退款只撤销对应订单权益' COLLATE utf8mb4_0900_bin;
+
+CREATE INDEX ix_membership_grants_user_id ON membership_grants (user_id);
+
 CREATE TABLE order_product_snapshots (
     id VARCHAR(36) NOT NULL COMMENT '记录唯一标识（UUID）',
     created_at DATETIME(6) NOT NULL COMMENT '创建时间（UTC）',
@@ -600,6 +729,32 @@ CREATE TABLE question_position_links (
 
 CREATE INDEX ix_question_position_position ON question_position_links (position_id, question_id);
 
+CREATE TABLE question_practice_sessions (
+    id VARCHAR(36) NOT NULL COMMENT '业务记录ID（UUID）',
+    created_at DATETIME(6) NOT NULL COMMENT '创建时间（UTC）',
+    updated_at DATETIME(6) NOT NULL COMMENT '最后更新时间（UTC）',
+    user_id BIGINT NOT NULL COMMENT '所属用户数字ID，关联users.id；从10000000开始',
+    question_id VARCHAR(36) NOT NULL COMMENT '练习题目ID，关联question_items.id',
+    company_id VARCHAR(36) NOT NULL COMMENT '本次选择的公司ID，关联interview_companies.id；必须存在已核验题目关联',
+    status VARCHAR(24) NOT NULL COMMENT '会话状态：IN_PROGRESS=作答中，FINISHING=后台生成复盘，REPORT_FAILED=复盘失败可重试，COMPLETED=已评分，CANCELLED=已清除；统一状态机迁移',
+    max_rounds INTEGER NOT NULL COMMENT '创建时规则快照的最多总作答轮数，包含首问；1至3轮',
+    rule_version INTEGER NOT NULL COMMENT '创建会话时适用的实操规则版本号',
+    content_encrypted LONGTEXT NOT NULL COMMENT '加密会话快照，包含题目、逐轮问题及回答、语音转写缓存；仅所属用户可访问',
+    report_encrypted LONGTEXT COMMENT '加密单题多维评分、回答证据、优缺点与训练建议；完成前为空',
+    completed_at DATETIME(6) COMMENT '完成评分时间（UTC）；未完成为空',
+    report_task_id VARCHAR(36) COMMENT '当前单题复盘生成任务ID，关联outbox_events.id；重试沿用任务，重新生成创建新任务',
+    PRIMARY KEY (id),
+    CONSTRAINT ck_practice_session_rounds CHECK (max_rounds BETWEEN 1 AND 3),
+    FOREIGN KEY(user_id) REFERENCES users (id),
+    FOREIGN KEY(question_id) REFERENCES question_items (id),
+    FOREIGN KEY(company_id) REFERENCES interview_companies (id),
+    CONSTRAINT fk_practice_report_task FOREIGN KEY(report_task_id) REFERENCES outbox_events (id)
+)ENGINE=InnoDB CHARSET=utf8mb4 COMMENT='按公司选择的单题实操会话；支持文字及语音、最多三轮作答、独立评分' COLLATE utf8mb4_0900_bin;
+
+CREATE INDEX ix_practice_owner_question ON question_practice_sessions (user_id, question_id, status);
+
+CREATE INDEX ix_question_practice_sessions_user_id ON question_practice_sessions (user_id);
+
 CREATE TABLE question_source_entries (
     id VARCHAR(36) NOT NULL COMMENT '公司题库来源条目主键 ID',
     source_id VARCHAR(36) NOT NULL COMMENT '采集来源 ID，关联 question_sources.id',
@@ -623,6 +778,20 @@ CREATE TABLE question_source_entries (
 )ENGINE=InnoDB CHARSET=utf8mb4 COMMENT='公司题库来源与授权范围索引；无授权来源只保存标题和链接' COLLATE utf8mb4_0900_bin;
 
 CREATE INDEX ix_question_source_entries_company ON question_source_entries (company_id, content_scope);
+
+CREATE TABLE question_unlocks (
+    id VARCHAR(36) NOT NULL COMMENT '业务记录ID（UUID）',
+    created_at DATETIME(6) NOT NULL COMMENT '创建时间（UTC）',
+    updated_at DATETIME(6) NOT NULL COMMENT '最后更新时间（UTC）',
+    user_id BIGINT NOT NULL COMMENT '所属用户数字ID，关联users.id；从10000000开始',
+    question_id VARCHAR(36) NOT NULL COMMENT '永久解锁题目ID，关联question_items.id；同题复练不重复消耗',
+    PRIMARY KEY (id),
+    CONSTRAINT uq_question_unlock_owner_question UNIQUE (user_id, question_id),
+    FOREIGN KEY(user_id) REFERENCES users (id),
+    FOREIGN KEY(question_id) REFERENCES question_items (id)
+)ENGINE=InnoDB CHARSET=utf8mb4 COMMENT='非VIP使用基础额度或奖励解锁的题目；VIP会话不自动生成永久解锁记录' COLLATE utf8mb4_0900_bin;
+
+CREATE INDEX ix_question_unlocks_user_id ON question_unlocks (user_id);
 
 CREATE TABLE reconciliation_items (
     id VARCHAR(36) NOT NULL COMMENT '记录唯一标识（UUID）',
@@ -658,6 +827,35 @@ CREATE TABLE refund_requests (
 )ENGINE=InnoDB CHARSET=utf8mb4 COMMENT='全额退款申请及双人审批；到账结果必须由渠道确认' COLLATE utf8mb4_0900_bin;
 
 CREATE INDEX ix_refund_requests_created_at ON refund_requests (created_at);
+
+CREATE TABLE experience_feedback (
+    id VARCHAR(36) NOT NULL COMMENT '面试体验评价ID（UUID）',
+    user_id BIGINT NOT NULL COMMENT '评价所属用户数字ID，关联users.id；仅面试本人可提交及修改',
+    interview_id VARCHAR(36) COMMENT '模拟面试ID，关联interviews.id；与practice_session_id二选一，每场仅一份评价',
+    practice_session_id VARCHAR(36) COMMENT '单题实操作答会话ID，关联question_practice_sessions.id；再次作答按新会话独立评价',
+    question_quality INTEGER NOT NULL COMMENT '题目质量星级：1星最低、5星最高；用户主观体验评价，不参与AI能力评分',
+    followup_experience INTEGER NOT NULL COMMENT '追问体验星级：1星最低、5星最高；用户主观体验评价，不参与AI能力评分',
+    pacing INTEGER NOT NULL COMMENT '节奏安排星级：1星最低、5星最高；用户主观体验评价，不参与AI能力评分',
+    interaction INTEGER NOT NULL COMMENT '交互流畅度星级：1星最低、5星最高；用户主观体验评价，不参与AI能力评分',
+    overall INTEGER NOT NULL COMMENT '整体满意度星级：1星最低、5星最高；用户主观体验评价，不参与AI能力评分',
+    comment_encrypted LONGTEXT COMMENT '加密的用户补充建议；选填，最多1000字符；仅本人及有反馈权限的管理员可读',
+    created_at DATETIME(6) NOT NULL COMMENT '首次提交评价时间（UTC）',
+    updated_at DATETIME(6) NOT NULL COMMENT '最后修改评价时间（UTC）',
+    PRIMARY KEY (id),
+    CONSTRAINT ck_experience_one_resource CHECK ((interview_id IS NOT NULL AND practice_session_id IS NULL) OR (interview_id IS NULL AND practice_session_id IS NOT NULL)),
+    CONSTRAINT ck_experience_question_quality_stars CHECK (question_quality BETWEEN 1 AND 5),
+    CONSTRAINT ck_experience_followup_experience_stars CHECK (followup_experience BETWEEN 1 AND 5),
+    CONSTRAINT ck_experience_pacing_stars CHECK (pacing BETWEEN 1 AND 5),
+    CONSTRAINT ck_experience_interaction_stars CHECK (interaction BETWEEN 1 AND 5),
+    CONSTRAINT ck_experience_overall_stars CHECK (overall BETWEEN 1 AND 5),
+    FOREIGN KEY(user_id) REFERENCES users (id),
+    UNIQUE (interview_id),
+    FOREIGN KEY(interview_id) REFERENCES interviews (id),
+    UNIQUE (practice_session_id),
+    FOREIGN KEY(practice_session_id) REFERENCES question_practice_sessions (id)
+)ENGINE=InnoDB CHARSET=utf8mb4 COMMENT='用户提交的五维1至5星面试体验评价，覆盖模拟面试及单题实操；与AI复盘评分分离，支持幂等修改' COLLATE utf8mb4_0900_bin;
+
+CREATE INDEX ix_experience_feedback_user_id ON experience_feedback (user_id);
 
 CREATE TABLE feedback (
     user_id BIGINT NOT NULL COMMENT '所属用户 ID，关联 users.id，用于数据归属校验；BIGINT数字编号，关联users.id',
@@ -750,10 +948,12 @@ CREATE TABLE media_assets (
     id VARCHAR(36) NOT NULL COMMENT '记录唯一标识（UUID，由应用生成）',
     created_at DATETIME(6) NOT NULL COMMENT '记录创建时间（UTC，精确到微秒，由应用写入）',
     updated_at DATETIME(6) NOT NULL COMMENT '记录最近更新时间（UTC，由应用在修改记录时刷新）',
+    practice_session_id VARCHAR(36) COMMENT '真题练习录音所属作答会话ID，关联question_practice_sessions.id；其他媒体为空',
     PRIMARY KEY (id),
     FOREIGN KEY(user_id) REFERENCES users (id),
     FOREIGN KEY(interview_id) REFERENCES interviews (id),
-    UNIQUE (object_key)
+    UNIQUE (object_key),
+    CONSTRAINT fk_media_practice_session FOREIGN KEY(practice_session_id) REFERENCES question_practice_sessions (id)
 )ENGINE=InnoDB CHARSET=utf8mb4 COMMENT='简历、录音、录像及提问语音的对象存储元数据，不保存文件二进制' COLLATE utf8mb4_0900_bin;
 
 CREATE INDEX ix_media_assets_expires_at ON media_assets (expires_at);
@@ -780,6 +980,23 @@ CREATE TABLE quality_review_tasks (
 )ENGINE=InnoDB CHARSET=utf8mb4 COMMENT='授权质检样本与问题处理任务，限定审阅人资源范围' COLLATE utf8mb4_0900_bin;
 
 CREATE INDEX ix_quality_review_tasks_created_at ON quality_review_tasks (created_at);
+
+CREATE TABLE question_unlock_rewards (
+    id VARCHAR(36) NOT NULL COMMENT '业务记录ID（UUID）',
+    created_at DATETIME(6) NOT NULL COMMENT '创建时间（UTC）',
+    updated_at DATETIME(6) NOT NULL COMMENT '最后更新时间（UTC）',
+    user_id BIGINT NOT NULL COMMENT '所属用户数字ID，关联users.id；从10000000开始',
+    interview_id VARCHAR(36) NOT NULL COMMENT '奖励来源模拟面试ID，关联interviews.id；每场只奖励一次，取消及无回答不奖励',
+    quantity INTEGER NOT NULL COMMENT '本次奖励可解锁不同题目的次数，单位次',
+    rule_version INTEGER NOT NULL COMMENT '发放时适用的实操规则版本号',
+    PRIMARY KEY (id),
+    CONSTRAINT ck_question_reward_positive CHECK (quantity > 0),
+    FOREIGN KEY(user_id) REFERENCES users (id),
+    UNIQUE (interview_id),
+    FOREIGN KEY(interview_id) REFERENCES interviews (id)
+)ENGINE=InnoDB CHARSET=utf8mb4 COMMENT='完成模拟面试获得的真题解锁奖励；报告重试或重新生成不会重复奖励' COLLATE utf8mb4_0900_bin;
+
+CREATE INDEX ix_question_unlock_rewards_user_id ON question_unlock_rewards (user_id);
 
 CREATE TABLE usage_ledger (
     user_id BIGINT NOT NULL COMMENT '所属用户 ID，关联 users.id，用于数据归属校验；BIGINT数字编号，关联users.id',
@@ -938,6 +1155,8 @@ INSERT INTO interview_positions (id, code, name, family, description, status, so
 
 INSERT INTO interview_positions (id, code, name, family, description, status, sort_order, created_at, updated_at) VALUES ('7e13e9d2-9fda-5221-8b66-e757a6e630ef', 'GENERAL', '通用沟通与项目经历', 'GENERAL', '跨岗位沟通、行为及项目经历题；不用于绕过技术题岗位过滤', 'ACTIVE', 110, '2026-11-18 00:00:00', '2026-11-18 00:00:00');
 
+INSERT INTO question_practice_rules (id, created_at, updated_at, version, enabled, free_question_limit, interview_reward, max_rounds, vip_all_questions, voice_enabled) VALUES ('default', '2026-11-18 00:00:00', '2026-11-18 00:00:00', 1, true, 3, 1, 3, true, true);
+
 INSERT INTO user_uid_sequences (name, next_uid) SELECT 'users', COALESCE(MAX(uid) + 1, 10000000) FROM users HAVING NOT EXISTS (SELECT 1 FROM user_uid_sequences WHERE name = 'users');
 
-INSERT INTO alembic_version (version_num) VALUES ('i8d2f0a14637');
+INSERT INTO alembic_version (version_num) VALUES ('m2b6d4e58a71');

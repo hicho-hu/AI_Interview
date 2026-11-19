@@ -5,7 +5,7 @@ from app.db import question_bank_repository as repo
 from app.db.models import Base
 from app.modules.question_bank import QuestionBankService
 from app.modules.question_positions import recruitment_positions
-from tests.conftest import data
+from tests.conftest import data, login
 from tests.test_admin import admin_login
 from tests.test_question_bank import setup_bank, source_payload
 
@@ -42,6 +42,26 @@ def test_duplicate_question_keeps_multiple_company_bindings_and_origins(tmp_path
             assert db.scalar(select(func.count()).select_from(repo.tables()[1])) == 2
             assert db.scalar(select(func.count()).select_from(repo.tables()[2])) == 2
             assert repo.source_entries(db)["total"] == 2
+    finally:
+        engine.dispose()
+
+
+def test_company_practice_source_keeps_association_unverified_even_with_company_heading(tmp_path):
+    engine = setup_bank(tmp_path)
+    try:
+        with Session(engine) as db:
+            service = QuestionBankService(db)
+            source = service.add_source(
+                source_payload(include_json={
+                    "position_codes": ["AI_APPLICATION"],
+                    "company_labels": ["美团"],
+                    "company_association_type": "UNVERIFIED",
+                })
+            )
+            assert ingest(service, source, "# 美团\n如何设计一个本地生活智能客服 Agent？")["created_count"] == 1
+            association = service.list_items()[0]["company_associations"][0]
+            assert association["association_type"] == "UNVERIFIED"
+            assert all(company["question_count"] == 0 for company in repo.companies(db, public=True))
     finally:
         engine.dispose()
 
@@ -88,7 +108,9 @@ def test_position_filter_precedes_resume_similarity_and_supports_general_questio
     engine = setup_bank(tmp_path)
     try:
         with Session(engine) as db:
-            service = QuestionBankService(db)
+            # Exercise multilingual matching independently of the production
+            # collector's new Chinese-only ingestion policy.
+            service = QuestionBankService(db, chinese_only=False)
             backend = service.add_source(source_payload())
             frontend = service.add_source(
                 source_payload(
@@ -154,10 +176,12 @@ def test_admin_company_and_position_bindings_and_public_visibility(client):
     )
     data(client.put(base + "/positions", headers=headers, json={"position_codes": ["PYTHON_BACKEND"]}))
     public_path = "/api/v1/question-bank/companies/" + company_id + "/questions"
-    assert data(client.get(public_path))["total"] == 0
+    reader, _ = login(client, "catalog-reader")
+    assert client.get(public_path).status_code == 401
+    assert data(client.get(public_path + "?position_code=PYTHON_BACKEND", headers=reader))["total"] == 0
     data(client.patch(base + "/review?approved=true", headers=headers))
-    assert data(client.get(public_path + "?position_code=PYTHON_BACKEND"))["total"] == 1
-    assert data(client.get(public_path + "?position_code=FRONTEND"))["total"] == 0
+    assert data(client.get(public_path + "?position_code=PYTHON_BACKEND", headers=reader))["total"] == 1
+    assert data(client.get(public_path + "?position_code=FRONTEND", headers=reader))["total"] == 0
     assert data(client.get("/api/v1/question-bank/companies"))[0]["code"] == "ALIBABA"
     assert len(data(client.get("/api/v1/admin/question-bank/positions", headers=headers))) >= 11
 

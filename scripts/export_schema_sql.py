@@ -15,6 +15,7 @@ from alembic import command
 from app.db.models import Base
 from app.db.question_bank_schema_v1 import define as define_question_bank
 from app.db.question_catalog_data_v1 import company_rows, position_rows
+from app.db.question_practice_schema_v1 import default_rules
 from app.db.schema_docs_v1 import baseline_table, comment_alter_statements
 from app.db.user_uid_schema_v1 import seed_statement
 
@@ -52,7 +53,7 @@ def render_bootstrap_sql():
     ]
     for constraint in sorted(deferred, key=lambda item: item.name):
         collect(AddConstraint(constraint))
-    for name, rows in (("interview_companies", company_rows()), ("interview_positions", position_rows())):
+    for name, rows in (("interview_companies", company_rows()), ("interview_positions", position_rows()), ("question_practice_rules", [default_rules()])):
         for row in rows:
             values = {
                 key: literal(json.dumps(value, ensure_ascii=False), String())
@@ -165,6 +166,56 @@ def render_question_catalog_sql():
     )
 
 
+def render_question_practice_sql():
+    output = io.StringIO()
+    config = Config(str(ROOT / "alembic.ini"), output_buffer=output)
+    config.attributes["database_url"] = "mysql+pymysql://placeholder:placeholder@localhost/placeholder"
+    command.upgrade(config, "i8d2f0a14637:j9e3a1b25748", sql=True)
+    return normalize_sql(
+        "-- 2026-11-18 真题实操与VIP权益增量 SQL：i8d2f0a14637 -> j9e3a1b25748。\n"
+        "-- 新增实操会话、规则、解锁与奖励、会员发放表；商品增加VIP天数，媒体关联实操会话。\n"
+        "-- 默认非VIP解锁3题、完成有效模拟面试奖励1次、单题最多3轮；均可由管台配置。\n"
+        "-- 先停止API/Worker/Beat并备份；与alembic upgrade head二选一，执行一次。\n"
+        "SET NAMES utf8mb4;\n\n" + output.getvalue()
+    )
+
+
+def render_practice_reports_feedback_sql():
+    output = io.StringIO()
+    config = Config(str(ROOT / "alembic.ini"), output_buffer=output)
+    config.attributes["database_url"] = "mysql+pymysql://placeholder:placeholder@localhost/placeholder"
+    command.upgrade(config, "j9e3a1b25748:k0f4b2c36859", sql=True)
+    return normalize_sql(
+        "-- 2026-11-18 真题复盘后台任务与五星体验评价：j9e3a1b25748 -> k0f4b2c36859。\n"
+        "-- 新增体验评价表与实操复盘任务关联，既有回答和报告保留。\n"
+        "-- 执行前停止API/Worker/Beat并备份；与alembic upgrade head二选一，执行一次。\n"
+        "SET NAMES utf8mb4;\n\n" + output.getvalue()
+    )
+
+
+def render_question_collection_sql():
+    output = io.StringIO()
+    config = Config(str(ROOT / "alembic.ini"), output_buffer=output)
+    config.attributes["database_url"] = "mysql+pymysql://placeholder:placeholder@localhost/placeholder"
+    command.upgrade(config, "k0f4b2c36859:l1a5c3d47960", sql=True)
+    return normalize_sql("-- 2026-11-18 中文大厂题五分钟采集计划：k0f4b2c36859 -> l1a5c3d47960。\n"
+        "-- 新增持久化目标、进度及租约；题目来源、正文及人工审核规则不变。\n"
+        "-- 与Alembic升级二选一；配置启用使用python -m scripts.collect_questions start。\n"
+        "SET NAMES utf8mb4;\n\n" + output.getvalue())
+
+
+def render_question_sync_sql():
+    output = io.StringIO()
+    config = Config(str(ROOT / "alembic.ini"), output_buffer=output)
+    config.attributes["database_url"] = "mysql+pymysql://placeholder:placeholder@localhost/placeholder"
+    command.upgrade(config,"l1a5c3d47960:m2b6d4e58a71",sql=True)
+    return normalize_sql("-- 题库本地入库后增量同步云端：l1a5c3d47960 -> m2b6d4e58a71。\n"
+        "-- 新增本地目标/确认/发送批次，以及云端回执/人工修改保护基线，共5表。\n"
+        "-- 本地与云端都执行此迁移；不修改既有题库或用户数据，不含同步密钥。\n"
+        "-- 与Alembic upgrade head二选一；MySQL DDL隐式提交，先备份。\n"
+        "SET NAMES utf8mb4;\n\n"+output.getvalue())
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -176,6 +227,10 @@ def main():
             "numeric-user-keys",
             "question-bank",
             "question-catalog",
+            "question-practice",
+            "practice-reports-feedback",
+            "question-collection",
+            "question-sync",
         ],
         default="bootstrap",
     )
@@ -203,6 +258,10 @@ def main():
         "numeric-user-keys": render_numeric_user_keys_sql(),
         "question-bank": render_question_bank_sql(),
         "question-catalog": render_question_catalog_sql(),
+        "question-practice": render_question_practice_sql(),
+        "practice-reports-feedback": render_practice_reports_feedback_sql(),
+        "question-collection": render_question_collection_sql(),
+        "question-sync": render_question_sync_sql(),
     }
     print(
         json.dumps(artifacts, ensure_ascii=False) if args.json else artifacts[args.kind],

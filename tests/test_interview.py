@@ -34,9 +34,11 @@ def test_full_text_interview_and_versioned_report(client):
     assert result["report"]["is_mock"]
     assert len(result["report"]["reviews"]) == 2
     assert len(result["report"]["dimensions"]) == 6
+    assert data(client.get("/api/v1/question-practice/entitlements", headers=headers))["reward_unlocks"] == 1
     data(client.post(path + "/report/regenerate", headers={**headers, "Idempotency-Key": "regen"}))
     assert data(client.get(path + "/report", headers=headers))["report"]["version"] == 2
     assert data(client.get(path + "/report?version=1", headers=headers))["report"]["version"] == 1
+    assert data(client.get("/api/v1/question-practice/entitlements", headers=headers))["reward_unlocks"] == 1
     assert data(client.get("/api/v1/interviews?status=COMPLETED", headers=headers))["total"] == 1
     with client.app.state.runtime.db.session() as db:
         assert db.scalar(select(func.count()).select_from(Report)) == 2

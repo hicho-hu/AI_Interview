@@ -91,7 +91,7 @@ class UserStatus(Reason):
 class EntitlementGrant(Reason):
     quantity: int = Field(ge=1, le=1000)
     ticket: str = Field("", max_length=100)
-    mode: Literal["TEXT", "VOICE", "VIDEO", "UNIVERSAL"] = "UNIVERSAL"
+    mode: Literal["TEXT", "VOICE", "VIDEO", "UNIVERSAL", "VIP"] = "UNIVERSAL"
 
 
 class ModeCredits(DTO):
@@ -106,8 +106,9 @@ class ProductInput(Reason):
     kind: Literal["SINGLE", "MONTH", "QUARTER", "YEAR", "PACK"]
     amount_minor: int = Field(ge=1, le=100000000)
     original_minor: int = Field(ge=1, le=100000000)
-    credits: Optional[int] = Field(None, ge=1, le=10000)
+    credits: Optional[int] = Field(None, ge=0, le=10000)
     interview_credits: Optional[ModeCredits] = None
+    vip_days: int = Field(0, ge=0, le=3650)
     validity_days: int = Field(ge=1, le=3650)
     description: str = Field("", max_length=500)
 
@@ -115,13 +116,17 @@ class ProductInput(Reason):
     def prices(self):
         if self.interview_credits is not None:
             total = sum(self.interview_credits.model_dump().values())
-            if not 1 <= total <= 10000:
-                raise ValueError("套餐分类次数合计必须为 1 至 10000 次")
+            if not 0 <= total <= 10000 or (not total and not self.vip_days):
+                raise ValueError("套餐须包含面试次数或VIP有效天数")
             if self.credits is not None and self.credits != total:
                 raise ValueError("套餐总次数必须等于各面试类型次数之和")
             self.credits = total
+        elif self.credits is None and self.vip_days:
+            self.credits = 0
         elif self.credits is None:
             raise ValueError("请设置面试类型次数")
+        if not self.credits and not self.vip_days:
+            raise ValueError("套餐须包含面试次数或VIP有效天数")
         if self.original_minor < self.amount_minor:
             raise ValueError("原价不能小于售价")
         return self

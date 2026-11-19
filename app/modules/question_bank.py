@@ -1,8 +1,8 @@
 """Licensed question ingestion, governance and deterministic interview matching."""
 
-import base64
 import hashlib
 import re
+import time
 import uuid
 import xml.etree.ElementTree as ET
 from urllib.parse import quote, urlparse
@@ -14,7 +14,9 @@ from sqlalchemy.exc import IntegrityError
 from app.core.errors import require
 from app.core.security import utcnow
 from app.db import question_bank_repository as catalog
+from app.modules.question_language import is_chinese_question
 from app.modules.question_positions import question_positions, recruitment_positions
+from app.modules.question_quality import company_context, is_interview_prompt
 
 ALLOWED_LICENSES = {"MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "CC0-1.0"}
 QUESTION_HINTS = (
@@ -65,7 +67,8 @@ def hash_text(value):
     return hashlib.sha256(normalized.encode()).hexdigest()
 
 
-def question_candidates(text):
+def question_candidates(text, options=None):
+    options = options or {}
     text = re.sub(r"\A\s*---[^\S\n]*\n.*?\n---[^\S\n]*(?:\n|$)", "", text or "", flags=re.S)
     lines = []
     fence = None
@@ -85,19 +88,32 @@ def question_candidates(text):
         for line in lines
         if (match := re.match(r"^\s*#{1,6}\s+Q\s*\d+\s*[:：.·-]\s*(.+)$", line, flags=re.I))
     ]
+    patterns = options.get("question_patterns", [])
+    if patterns:
+        selected = [
+            match[1]
+            for line in lines
+            for pattern in patterns
+            if (match := re.match(pattern, line))
+        ]
+    else:
+        selected = headings or lines
+    minimum = max(6, int(options.get("question_min_length", 12)))
     found = []
-    for line in headings or lines:
+    for line in selected:
         candidate = clean_text(line)
-        if 12 <= len(candidate) <= 1200 and (
-            headings or any(hint in candidate.casefold() for hint in QUESTION_HINTS)
+        if minimum <= len(candidate) <= 1200 and (
+            patterns or headings or any(hint in candidate.casefold() for hint in QUESTION_HINTS)
         ):
+            if options.get("strict_question_hints") and not is_interview_prompt(candidate):
+                continue
             found.append(candidate)
     return list(dict.fromkeys(found))
 
 
 class QuestionBankService:
-    def __init__(self, db, github_token=""):
-        self.db, self.token = db, github_token
+    def __init__(self, db, github_token="", chinese_only=True):
+        self.db, self.token, self.chinese_only = db, github_token, chinese_only
         # App metadata is intentionally obtained from the mapped application models.
         from app.db.models import Base
 
@@ -205,16 +221,31 @@ class QuestionBankService:
             follow_redirects=False,
             headers={"User-Agent": "AI-Interview-QuestionBank/1.0", **(headers or {})},
         ) as client:
-            response = client.get(url)
-            response.raise_for_status()
-            return response
+            for attempt in range(3):
+                try:
+                    response = client.get(url)
+                    response.raise_for_status()
+                    return response
+                except httpx.TransportError:
+                    if attempt == 2:
+                        raise
+                    time.sleep(0.5 * (attempt + 1))
 
     def crawl_source(self, source, trigger):
+        filtered_english = 0
+        indexed_count = 0
         started, counts, errors = (
             utcnow(),
             {"scanned_count": 0, "created_count": 0, "duplicate_count": 0, "failed_count": 0},
             [],
         )
+        # Acquire the source before inserting the FK-linked run. Concurrent manual/Beat
+        # crawls otherwise take shared FK locks and deadlock when both update the cursor.
+        claimed = self.db.execute(select(self.sources.c.id).where(self.sources.c.id == source["id"])
+                                  .with_for_update(skip_locked=True)).first()
+        if not claimed:
+            return {"run_id": None, "source_id": source["id"], "status": "ALREADY_RUNNING", **counts,
+                    "indexed_count": 0, "filtered_english_count": 0, "errors": []}
         run_id = str(uuid.uuid4())
         self.db.execute(
             self.runs.insert().values(
@@ -241,14 +272,22 @@ class QuestionBankService:
                 if metadata_only:
                     records, cursor = self._metadata_records(source)
                 else:
-                    license_info = self._github_license(source)
+                    snapshot = None
+                    if (source["include_json"] or {}).get("transport") == "git":
+                        from app.core.config import Settings
+                        from app.providers.github_questions import GitQuestionRepository
+
+                        snapshot = GitQuestionRepository(source, Settings().question_source_cache_path, self.token)
+                        license_info = snapshot.license()
+                    else:
+                        license_info = self._github_license(source)
                     require(
                         license_info in ALLOWED_LICENSES and source["license_type"] == license_info,
                         "QUESTION_LICENSE_BLOCKED",
                         "仓库实际许可证与已登记许可不一致或不在允许清单",
                         409,
                     )
-                    records, cursor = self._github_records(source)
+                    records, cursor = snapshot.records() if snapshot else self._github_records(source)
             elif source["source_type"] == "WEB":
                 require(
                     metadata_only,
@@ -265,20 +304,25 @@ class QuestionBankService:
                     allowed = source["include_json"] or {}
                     labels = list(record.get("company_labels", []))
                     for rule in allowed.get("company_path_rules", []):
-                        if re.search(rule["pattern"], record["path"]):
+                        if re.search(rule["pattern"], company_context(record["path"])):
                             labels.extend(rule["companies"])
                     if not labels:
                         labels = allowed.get("company_labels", [])
                     company_rows = catalog.resolve_companies(self.db, labels) if labels else []
                     if metadata_only:
                         for company in company_rows:
-                            if not catalog.store_source_entry(self.db, source, record, company):
+                            if catalog.store_source_entry(self.db, source, record, company):
+                                indexed_count += 1
+                            else:
                                 counts["duplicate_count"] += 1
                         continue
                     from app.modules.question_company_evidence import company_evidence
 
-                    claims = company_evidence(record["text"], catalog.companies(self.db))
-                    for candidate in question_candidates(record["text"]):
+                    claims = company_evidence(record["text"], catalog.companies(self.db), allowed)
+                    for candidate in question_candidates(record["text"], allowed):
+                        if self.chinese_only and not is_chinese_question(candidate):
+                            filtered_english += 1
+                            continue
                         digest = hash_text(candidate)
                         declaration = claims.get(digest)
                         candidate_companies = (
@@ -287,6 +331,10 @@ class QuestionBankService:
                             else company_rows
                         )
                         association_type = declaration["association_type"] if declaration else "PUBLIC_REPORT"
+                        if allowed.get("require_company") and not candidate_companies:
+                            continue
+                        if allowed.get("company_association_type") == "UNVERIFIED":
+                            association_type = "UNVERIFIED"
                         existing = self.db.execute(
                             select(self.items.c.id)
                             .where(self.items.c.normalized_hash == digest)
@@ -360,14 +408,19 @@ class QuestionBankService:
                 except Exception as exc:
                     counts["failed_count"] += 1
                     errors.append(str(exc)[:180])
+            ingestion_failed = counts["failed_count"]
+            fetch_errors = cursor.pop("fetch_errors", [])
+            counts["failed_count"] += len(fetch_errors)
+            errors.extend(fetch_errors)
+            cursor["filtered_english_count"] = filtered_english
             self.db.execute(
                 self.sources.update()
                 .where(self.sources.c.id == source["id"])
                 .values(
-                    cursor_json=source["cursor_json"] if counts["failed_count"] else cursor,
+                    cursor_json=source["cursor_json"] if ingestion_failed else cursor,
                     last_crawl_at=utcnow(),
                     last_crawl_status="PARTIAL" if counts["failed_count"] else "SUCCEEDED",
-                    last_error=None,
+                    last_error="; ".join(errors)[:500] or None,
                     updated_at=utcnow(),
                 )
             )
@@ -391,7 +444,8 @@ class QuestionBankService:
                 **counts, status=status, error_summary="; ".join(errors)[:1000] or None, finished_at=utcnow()
             )
         )
-        return {"run_id": run_id, "source_id": source["id"], "status": status, **counts, "errors": errors}
+        return {"run_id": run_id, "source_id": source["id"], "status": status, **counts,
+                "indexed_count": indexed_count, "filtered_english_count": filtered_english, "errors": errors}
 
     def _associate(self, source, record, question_id, companies, question, association_type="PUBLIC_REPORT"):
         if companies:
@@ -413,6 +467,13 @@ class QuestionBankService:
                 422,
             )
         cursor = dict(source["cursor_json"] or {})
+        if source["source_type"] == "WEB" and options.get("web_platform"):
+            from app.providers.web_question_indexes import PublicQuestionIndexes
+
+            discovered, cursor = PublicQuestionIndexes(source).records()
+            records = list({record["url"]: record for record in [*discovered, *records]}.values())
+            records = [{**record, "path": urlparse(record["url"]).path.lstrip("/")} for record in records]
+            return records, cursor
         if source["source_type"] != "GITHUB" or not options.get("company_path_rules"):
             return records, cursor
         headers = {"Accept": "application/vnd.github+json"}
@@ -506,20 +567,28 @@ class QuestionBankService:
             current[path] = item.get("sha")
             if previous.get(path) == item.get("sha"):
                 continue
-            file = self._request(f"{base}/contents/{path}?ref={branch}", headers).json()
-            raw = file.get("content", "")
-            text = (
-                base64.b64decode(raw).decode("utf-8", errors="replace")
-                if file.get("encoding") == "base64"
-                else ""
+            # Public raw downloads avoid spending one REST API request per document.
+            # Check the Git blob hash so a moving branch cannot mix source revisions.
+            raw_url = (
+                f"https://raw.githubusercontent.com/{source['owner']}/{source['repo']}/"
+                f"{quote(branch, safe='')}/{quote(path, safe='/')}"
             )
+            raw = self._request(raw_url).content
+            blob_hash = hashlib.sha1(b"blob " + str(len(raw)).encode() + b"\0" + raw).hexdigest()
+            require(
+                blob_hash == item.get("sha"),
+                "QUESTION_SOURCE_CHANGED",
+                "来源文件在采集期间发生变化，请重新执行采集",
+                409,
+            )
+            text = raw.decode("utf-8", errors="replace")
             if text:
                 records.append(
                     {
                         "text": text,
                         "url": f"https://github.com/{source['owner']}/{source['repo']}/blob/{quote(branch, safe='')}/{quote(path, safe='/')}",
                         "path": path,
-                        "revision": tree.get("sha"),
+                        "revision": item["sha"],
                     }
                 )
             if len(records) >= limit:
@@ -550,15 +619,20 @@ class QuestionBankService:
                 or item.findtext("{*}content")
                 or ""
             )
-            text = re.sub(r"<[^>]+>", " ", description)
+            # Keep block boundaries: flattening a whole feed entry loses question headings.
+            text = re.sub(r"</(?:p|li|h[1-6]|div)>|<br\s*/?>", "\n", description, flags=re.I)
+            text = re.sub(r"<[^>]+>", " ", text)
+            title = item.findtext("title") or item.findtext("{*}title") or ""
             if guid and text.strip() and guid not in previous:
                 records.append(
-                    {"text": text, "url": link, "path": guid, "revision": item.findtext("pubDate")}
+                    {"text": text, "url": link, "path": title or guid, "guid": guid,
+                     "title": title, "revision": item.findtext("pubDate")}
                 )
         return records, {
             "etag": response.headers.get("etag"),
             "last_modified": response.headers.get("last-modified"),
-            "guids": [r["path"] for r in records[-100:]],
+            "guids": list(dict.fromkeys([*(source["cursor_json"] or {}).get("guids", []),
+                                         *[r["guid"] for r in records]]))[-1000:],
         }
 
     def match(

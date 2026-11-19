@@ -3,16 +3,19 @@
 import re
 
 from app.modules.question_bank import clean_text, hash_text, question_candidates
+from app.modules.question_quality import company_context
 
 
-def company_evidence(text, companies):
-    candidates = {hash_text(question): question for question in question_candidates(text)}
+def company_evidence(text, companies, options=None):
+    candidates = {hash_text(question): question for question in question_candidates(text, options)}
     found = {}
     active = []
+    sections = []
     block_question = None
     fence = None
 
     def names(value):
+        value = company_context(value)
         matches = []
         for company in companies:
             aliases = [company["name"], company["code"], *company["aliases_json"]]
@@ -35,8 +38,14 @@ def company_evidence(text, companies):
             fence = marker[1]
             continue
         heading = re.match(r"^\s*(#{1,6})\s+(.+)$", line)
-        if heading and len(heading[1]) <= 2:
-            active = names(heading[2])
+        if heading:
+            level = len(heading[1])
+            while sections and sections[-1][0] >= level:
+                sections.pop()
+            declared = names(heading[2])
+            if declared and hash_text(clean_text(heading[2])) not in candidates:
+                sections.append((level, declared))
+            active = sections[-1][1] if sections else []
             block_question = None
         numbered = re.match(r"^\s*#{1,6}\s+Q\s*\d+\s*[:：.·-]\s*(.+)$", line, flags=re.I)
         cleaned = clean_text(numbered[1] if numbered else line)

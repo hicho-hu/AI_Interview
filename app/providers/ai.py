@@ -62,7 +62,21 @@ class MockProvider:
 
     def invoke(self, operation, payload, schema):
         data: dict[str, Any]
-        if operation == "job":
+        if operation == "practice_followup":
+            data = {"question": f"针对你上一轮的方案，第{payload['next_round']}轮请进一步说明一项边界条件、取舍及验证方法。",
+                    "answer_evidence": payload["turns"][-1]["answer"][:80]}
+        elif operation == "practice_explanation":
+            data = {"overview": "演示环境的作答结构示例；连接真实模型后生成具体题目讲解。",
+                    "items": [{"round_no": item["round_no"], "answer": "先解释核心概念，再给出方案、取舍和验证方法。此处为演示内容，不是技术标准答案。",
+                               "key_points": ["明确问题约束", "说明方案与验证"], "common_mistakes": ["忽略边界条件"]}
+                              for item in payload["questions"]]}
+        elif operation == "practice_report":
+            from app.schemas.question_practice import DIMENSIONS as PRACTICE_DIMENSIONS
+
+            data = {"dimensions": [{"name": name, "score": None, "feedback": "无法判断：模拟供应商不评价真实能力", "evidence": []} for name in PRACTICE_DIMENSIONS],
+                    "strengths": [], "weaknesses": ["模拟环境无法评价实际表现"], "suggestions": ["围绕技术原理、边界和验证结果组织回答"],
+                    "reference_approach": "说明问题、分析方案、解释权衡，再给出验证方法。"}
+        elif operation == "job":
             lines = [x.strip() for x in re.split(r"[。；\n]", payload["jd_text"]) if x.strip()]
             data = dict(
                 responsibilities=lines[:6],

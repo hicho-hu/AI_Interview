@@ -107,6 +107,7 @@ class IdentityService(Service):
     def view(self, user):
         from app.modules.accounts.service import AccountService
         from app.modules.billing.service import credit_balances
+        from app.modules.membership.service import MembershipService
 
         account = AccountService(self.rt, self.db, user.id).account()
         avatar_url = None
@@ -134,6 +135,7 @@ class IdentityService(Service):
             "nickname": user.nickname,
             "status": user.status,
             **credit_balances(self.db, user),
+            "membership": MembershipService(self.rt, self.db, user.id).view(),
             "created_at": str(user.created_at),
         }
 

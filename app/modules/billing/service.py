@@ -105,6 +105,8 @@ class BillingService(Service):
         return row
 
     def entitlements(self, user=None):
+        from app.modules.question_practice.entitlements import PracticeEntitlements
+
         user = user or self.db.get(User, self.uid)
         reserved = dict.fromkeys(MODES, 0)
         for mode, count in self.db.execute(
@@ -118,6 +120,7 @@ class BillingService(Service):
             **credit_balances(self.db, user),
             "reserved_interviews": sum(reserved.values()),
             "reserved_by_mode": reserved,
+            **PracticeEntitlements(self.rt, self.db, self.uid).view(),
         }
 
     def reserve(self, interview_id, retry=False):
@@ -169,7 +172,7 @@ class BillingService(Service):
             product = (
                 {
                     name: getattr(version, name)
-                    for name in ("name", "amount_minor", "credits", "currency", "interview_credits")
+                    for name in ("name", "amount_minor", "credits", "currency", "interview_credits", "vip_days")
                 }
                 if version
                 else PRODUCTS.get(data.product_code)
@@ -210,6 +213,12 @@ class BillingService(Service):
         breakdown = snapshot.snapshot_json.get("interview_credits") if snapshot else None
         return breakdown
 
+    def order_vip_days(self, row):
+        from app.db.admin_models import OrderSnapshot
+
+        snapshot = self.db.scalar(select(OrderSnapshot).where(OrderSnapshot.order_id == row.id))
+        return int(snapshot.snapshot_json.get("vip_days", 0)) if snapshot else 0
+
     def pay(self, order_id, key):
         require(
             self.rt.settings.mock_payment_enabled,
@@ -228,6 +237,8 @@ class BillingService(Service):
                 .values(status="PAID", paid_at=utcnow(), provider_trade_no=f"dev:{order_id}")
             )
             if changed.rowcount:
+                from app.modules.membership.service import MembershipService
+
                 amounts = self.order_credits(row)
                 amounts = amounts if amounts is not None else {"UNIVERSAL": row.credits}
                 for mode, quantity in amounts.items():
@@ -239,6 +250,8 @@ class BillingService(Service):
                 from app.modules.growth.service import GrowthService
 
                 GrowthService(self.rt, self.db, self.uid).on_paid(row)
+                if self.order_vip_days(row):
+                    MembershipService(self.rt, self.db, self.uid).grant(self.order_vip_days(row), f"order:{row.id}", row.id)
             self.db.refresh(row)
             self.audit("DEV_ORDER_PAID", row.id)
             return self.order_view(row)
@@ -269,6 +282,8 @@ class BillingService(Service):
                 .values(status="REFUNDED", refunded_at=utcnow())
             )
             if changed.rowcount:
+                from app.modules.membership.service import MembershipService
+
                 amounts = self.order_credits(row)
                 amounts = amounts if amounts is not None else {"UNIVERSAL": row.credits}
                 for mode, quantity in amounts.items():
@@ -285,6 +300,7 @@ class BillingService(Service):
                     f"refund:{order_id}",
                     amount_minor=-row.amount_minor,
                 )
+                MembershipService(self.rt, self.db, self.uid).revoke_order(row.id)
             from app.modules.growth.service import GrowthService
 
             GrowthService(self.rt, self.db, self.uid).on_refund(row)
@@ -310,4 +326,5 @@ class BillingService(Service):
                 )
             },
             "interview_credits": self.order_credits(row),
+            "vip_days": self.order_vip_days(row),
         }

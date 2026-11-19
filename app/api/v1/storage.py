@@ -31,10 +31,12 @@ def sts_token(
     )
     identity = IdentityService(rt, db, user.id)
     identity.require_consents("PRIVACY", "TERMS")
-    if asset.media_type in ("AUDIO", "VIDEO", "SESSION_AUDIO", "SESSION_VIDEO"):
+    if asset.media_type in ("AUDIO", "VIDEO", "SESSION_AUDIO", "SESSION_VIDEO", "PRACTICE_AUDIO"):
         identity.require_consents(
             "MICROPHONE", *(["CAMERA"] if asset.media_type in ("VIDEO", "SESSION_VIDEO") else [])
         )
+    if asset.media_type == "PRACTICE_AUDIO":
+        identity.require_consents("AI_PROCESSING")
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["Pragma"] = "no-cache"
     return ok(request, {"asset_id": asset.id, **MediaService(rt, db, user.id).upload_credentials(asset)})

@@ -21,7 +21,44 @@ def tables():
     )
 
 
-def companies(db, public=False):
+def pending_without_positions(db):
+    items = Base.metadata.tables["question_items"]
+    links = Base.metadata.tables["question_position_links"]
+    return [dict(row) for row in db.execute(select(items).where(
+        items.c.status == "ACTIVE", items.c.review_status == "PENDING",
+        items.c.id.not_in(select(links.c.question_id)),
+    ).with_for_update()).mappings()]
+
+
+def source_by_id(db, source_id):
+    table = Base.metadata.tables["question_sources"]
+    row = db.execute(select(table).where(table.c.id == source_id)).mappings().one()
+    return dict(row)
+
+
+def question_by_id(db, question_id):
+    table = Base.metadata.tables["question_items"]
+    return dict(db.execute(select(table).where(table.c.id == question_id)).mappings().one())
+
+
+def catalog_links(db, question_id, kind):
+    table = Base.metadata.tables[kind]
+    return [dict(row) for row in db.execute(select(table).where(table.c.question_id == question_id)).mappings()]
+
+
+def restrict_question(db, question_id):
+    items = Base.metadata.tables["question_items"]
+    db.execute(items.update().where(items.c.id == question_id, items.c.review_status == "PENDING").values(
+        status="RESTRICTED", updated_at=utcnow()))
+
+
+def unverify_question_company(db, question_id):
+    table = Base.metadata.tables["question_company_links"]
+    db.execute(table.update().where(table.c.question_id == question_id).values(
+        association_type="UNVERIFIED", updated_at=utcnow()))
+
+
+def companies(db, public=False, position_code=""):
     company, links, entries, items = tables()
     sources = Base.metadata.tables["question_sources"]
     query = select(company).order_by(company.c.sort_order, company.c.name)
@@ -41,6 +78,7 @@ def companies(db, public=False):
                 links.c.association_type != "UNVERIFIED",
                 sources.c.permission_status.in_(["AUTHORIZED", "OPEN_LICENSE"]),
                 sources.c.commercial_allowed.is_(True),
+                *([items.c.id.in_(position_filter([position_code, "GENERAL"]))] if position_code else []),
             )
             .group_by(links.c.company_id)
         )
@@ -298,7 +336,7 @@ def public_company_questions(db, company_id, position_code="", page=1, page_size
         "association_type",
     )
     rows = db.execute(
-        query.order_by(items.c.created_at.desc()).offset((page - 1) * page_size).limit(page_size)
+        query.order_by(items.c.created_at, items.c.id).offset((page - 1) * page_size).limit(page_size)
     ).mappings()
     return {
         "items": [{key: row[key] for key in fields} for row in rows],

@@ -30,6 +30,8 @@ def catalog(db):
             "interview_credits": r.interview_credits,
             "currency": r.currency,
             "version": r.version,
+            "vip_days": r.vip_days,
+            "validity_days": r.validity_days,
         }
         for r in rows
     }

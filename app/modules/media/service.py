@@ -37,6 +37,7 @@ MIMES = {
 
 
 MIMES["SESSION_AUDIO"] = MIMES["AUDIO"]
+MIMES["PRACTICE_AUDIO"] = MIMES["AUDIO"]
 MIMES["SESSION_VIDEO"] = MIMES["VIDEO"]
 MIMES["SESSION_CAPTIONS"] = {"text/vtt": {".vtt"}}
 
@@ -101,7 +102,7 @@ def inspect_media(data, mime, kind, *, ffprobe_bin="ffprobe"):
         except (subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
             raise BusinessError("MEDIA_INVALID_FORMAT", "无法解码头像图片", 415) from exc
         return None
-    if kind not in ("AUDIO", "VIDEO", "SESSION_AUDIO", "SESSION_VIDEO"):
+    if kind not in ("AUDIO", "VIDEO", "SESSION_AUDIO", "SESSION_VIDEO", "PRACTICE_AUDIO"):
         return None
     if mime in ("audio/wav", "audio/x-wav"):
         try:
@@ -183,6 +184,17 @@ class MediaService(Service):
         IdentityService(self.rt, self.db, self.uid).require_consents("PRIVACY", "TERMS")
         if kind == "AVATAR":
             require(data.size <= 2 * 1024 * 1024, "MEDIA_TOO_LARGE", "头像最大 2 MB")
+        if kind == "PRACTICE_AUDIO":
+            from app.db.question_practice_repository import owned_session
+            from app.modules.question_practice.entitlements import PracticeEntitlements
+
+            IdentityService(self.rt, self.db, self.uid).require_consents("AI_PROCESSING", "MICROPHONE")
+            require(data.practice_session_id and data.duration_ms, "MEDIA_PRACTICE_REQUIRED", "录音必须关联真题练习及有效时长")
+            require(not data.interview_id and not data.turn_id, "MEDIA_INVALID_SCOPE", "真题录音不能关联模拟面试轮次")
+            practice = owned_session(self.db, data.practice_session_id, self.uid)
+            require(practice["status"] == "IN_PROGRESS", "PRACTICE_INVALID_STATE", "本次练习已结束", 409)
+            require(PracticeEntitlements(self.rt, self.db, self.uid).rules()["voice_enabled"], "PRACTICE_VOICE_DISABLED", "语音作答暂未开放", 409)
+            require(data.duration_ms <= 180000, "MEDIA_TOO_LONG", "单轮录音最长3分钟")
         session_recording = kind in ("SESSION_AUDIO", "SESSION_VIDEO", "SESSION_CAPTIONS")
         if session_recording:
             IdentityService(self.rt, self.db, self.uid).require_consents(
@@ -282,6 +294,7 @@ class MediaService(Service):
             else None,
             turn_id=data.turn_id if kind in ("AUDIO", "VIDEO") else None,
             media_type=kind,
+            practice_session_id=data.practice_session_id if kind == "PRACTICE_AUDIO" else None,
             filename=data.filename,
             mime_type=data.content_type,
             size_bytes=data.size,
