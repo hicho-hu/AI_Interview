@@ -50,7 +50,8 @@ class QuestionCollectionService:
     def status(self):
         with self.rt.db.session() as db:
             row = repo.job(db)
-            return {**dict(row), "current_count": repo.valid_count(db, row["company_codes_json"])} if row else {"enabled":False,"status":"DISABLED"}
+            return {**dict(row), "auto_publish":self.rt.settings.question_collection_auto_publish,
+                    "current_count": repo.valid_count(db, row["company_codes_json"])} if row else {"enabled":False,"status":"DISABLED"}
 
     def restrict_english(self):
         table = Base.metadata.tables["question_items"]
@@ -138,6 +139,7 @@ class QuestionCollectionService:
                 discovery_cursor=row["discovery_cursor"]+1,updated_at=now))
         summary = {"offlined_existing_english":job["summary_json"].get("offlined_existing_english",0),
                    "before_count":count,"created_count":0,"indexed_count":0,
+                   "automatic_published_count":0,"filtered_invalid_count":0,
                    "filtered_english_count":0,"discovered_sources":[],"runs":[]}
         errors = []
         try:
@@ -155,10 +157,13 @@ class QuestionCollectionService:
                 with self.rt.db.session() as db:
                     if repo.valid_count(db, job["company_codes_json"]) >= job["target_count"]:
                         break
-                    result = QuestionBankService(db, self.rt.settings.github_token).crawl_source(source,"SCHEDULED")
+                    result = QuestionBankService(db, self.rt.settings.github_token,
+                        auto_publish=self.rt.settings.question_collection_auto_publish).crawl_source(source,"SCHEDULED")
                     summary["runs"].append(result)
                     summary["created_count"] += result["created_count"]
                     summary["indexed_count"] += result.get("indexed_count", 0)
+                    summary["automatic_published_count"] += result.get("automatic_published_count",0)
+                    summary["filtered_invalid_count"] += result.get("filtered_invalid_count",0)
                     summary["filtered_english_count"] += result["filtered_english_count"]
                     if result["status"] in ("FAILED", "PARTIAL"):
                         errors.extend(result["errors"][:1])

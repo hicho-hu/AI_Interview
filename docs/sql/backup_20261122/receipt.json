@@ -1,0 +1,50 @@
+{
+  "initial": {
+    "approved": 651,
+    "filtered_invalid": 18,
+    "positions_added": 282,
+    "without_position": 111,
+    "effective_big_tech_count": 762,
+    "processed": 669,
+    "snapshot": "var/run/question-bank/publication-20261122T151700Z-f0611c11",
+    "sql": "var/run/question-bank/publication-20261122T151700Z-f0611c11/publish.sql",
+    "rollback_sql": "var/run/question-bank/publication-20261122T151700Z-f0611c11/rollback.sql"
+  },
+  "recheck": {
+    "additional_filtered": 64,
+    "additional_positions": 21,
+    "remaining_without_positions": 44,
+    "effective_big_tech_count": 765
+  },
+  "final": {
+    "processed": 695,
+    "approved": 587,
+    "filtered_invalid": 82,
+    "positions_added": 303,
+    "unclassified": 44,
+    "schema_head": "m2b6d4e58a71",
+    "ddl_changes": false,
+    "rejected_total": 108,
+    "historical_restricted_closed": 26,
+    "pending": 0
+  },
+  "historical_restricted": {
+    "approved": 0,
+    "filtered_invalid": 26,
+    "positions_added": 0,
+    "without_position": 0,
+    "historical_restricted": 26,
+    "effective_big_tech_count": 765,
+    "processed": 26,
+    "snapshot": "var/run/question-bank/publication-20261122T153516Z-4d55895d",
+    "sql": "var/run/question-bank/publication-20261122T153516Z-4d55895d/publish.sql",
+    "rollback_sql": "var/run/question-bank/publication-20261122T153516Z-4d55895d/rollback.sql"
+  },
+  "sync": {
+    "pending_entities": 0,
+    "conflict_entities": 0,
+    "confirmed_questions": 1527,
+    "confirmed_entities": 3124,
+    "company_counts_match": true
+  }
+}

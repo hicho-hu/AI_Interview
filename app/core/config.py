@@ -96,6 +96,7 @@ class Settings(BaseSettings):
     github_token: str = Field("", repr=False)
     question_source_cache_path: Path = Path("var/question-source-cache")
     question_collection_enabled: bool = True
+    question_collection_auto_publish: bool = True
     question_sync_enabled: bool = False
     question_sync_url: str = ""
     question_sync_client_id: str = Field("local-question-collector", pattern=r"^[A-Za-z0-9_-]{1,80}$")

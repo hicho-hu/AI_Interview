@@ -118,7 +118,7 @@ def crawl_enabled_questions():
         if configured:
             return QuestionCollectionService(rt).run_cycle()
         with rt.db.session() as db:
-            QuestionBankService(db, settings.github_token).crawl_enabled("SCHEDULED")
+            QuestionBankService(db, settings.github_token,auto_publish=settings.question_collection_auto_publish).crawl_enabled("SCHEDULED")
     finally:
         rt.db.engine.dispose()
 
@@ -145,7 +145,7 @@ def crawl_question_source(source_id):
     rt = Runtime(settings)
     try:
         with rt.db.session() as db:
-            QuestionBankService(db, settings.github_token).crawl_enabled("MANUAL", [source_id])
+            QuestionBankService(db, settings.github_token,auto_publish=settings.question_collection_auto_publish).crawl_enabled("MANUAL", [source_id])
     finally:
         rt.db.engine.dispose()
 

@@ -62,3 +62,5 @@ QUESTION_SYNC_AUTO_APPROVE=true
 新增5张独立表：`question_sync_targets`、`question_sync_states`、`question_sync_batches`用于本机；`question_sync_receipts`、`question_sync_entities`用于云端。两边安装同一迁移，既有题库和用户表结构不变。所有新字段和表均有中文COMMENT，原历史快照不变。
 
 验证覆盖双独立MySQL库的ID映射、断网与确认丢失、重复请求、批次边界、关联删除、云端人工状态保护、客户端隔离、事务整体回滚、HTTPS及重定向保护、字段白名单、英文过滤和Alembic升级/回滚。
+
+自2026-11-22起，本地采集开启自动上线：通过既有质量和来源校验的新题直接写为APPROVED，沿用云端已启用的`QUESTION_SYNC_AUTO_APPROVE=true`同步上线。新采集正常题目不再依赖人工审批；已拒绝、下线和云端人工维护的数据继续受保护。改造位于本地采集侧，当前主网接收协议和表结构无需更新。

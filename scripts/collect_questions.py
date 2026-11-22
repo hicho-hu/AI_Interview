@@ -10,7 +10,7 @@ from app.runtime import Runtime
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["start", "run", "status", "repair", "channels"])
+    parser.add_argument("action", choices=["start", "run", "status", "repair", "channels", "publish-pending"])
     parser.add_argument("--target", type=int, default=5001)
     parser.add_argument("--interval", type=int, default=300)
     parser.add_argument("--batch-sources", type=int, default=3)
@@ -23,7 +23,11 @@ def main():
     rt = Runtime()
     service = QuestionCollectionService(rt)
     try:
-        if args.action == "channels":
+        if args.action == "publish-pending":
+            from app.modules.question_publication import publish_pending_questions
+
+            result = publish_pending_questions(rt)
+        elif args.action == "channels":
             from app.modules.question_channels import setup_channels
 
             with rt.db.session() as db:
@@ -37,7 +41,8 @@ def main():
                 for source in sources:
                     if source["enabled"]:
                         with rt.db.session() as db:
-                            result["runs"].append(QuestionBankService(db, rt.settings.github_token).crawl_source(source, "MANUAL"))
+                            result["runs"].append(QuestionBankService(db, rt.settings.github_token,
+                                auto_publish=rt.settings.question_collection_auto_publish).crawl_source(source, "MANUAL"))
             if args.export_sql:
                 from scripts.export_question_channel_sql import export_channels
 

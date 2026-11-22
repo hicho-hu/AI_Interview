@@ -41,6 +41,31 @@ def question_by_id(db, question_id):
     return dict(db.execute(select(table).where(table.c.id == question_id)).mappings().one())
 
 
+def pending_publication(db):
+    questions, sources = tables()[3], Base.metadata.tables["question_sources"]
+    permitted = select(sources.c.id).where(sources.c.permission_status.in_(["OPEN_LICENSE","AUTHORIZED"]),
+                                         sources.c.commercial_allowed.is_(True))
+    return [dict(row) for row in db.execute(select(questions).where(
+        questions.c.status.in_(["ACTIVE","RESTRICTED"]),questions.c.review_status == "PENDING",
+        questions.c.commercial_allowed.is_(True),questions.c.source_id.in_(permitted))
+        .order_by(questions.c.id).with_for_update()).mappings()]
+
+
+def approve_pending_question(db, question_id):
+    questions, sources = tables()[3], Base.metadata.tables["question_sources"]
+    permitted = select(sources.c.id).where(sources.c.permission_status.in_(["OPEN_LICENSE","AUTHORIZED"]),
+                                         sources.c.commercial_allowed.is_(True))
+    return db.execute(questions.update().where(questions.c.id == question_id,questions.c.status == "ACTIVE",
+        questions.c.review_status == "PENDING",questions.c.commercial_allowed.is_(True),
+        questions.c.source_id.in_(permitted)).values(review_status="APPROVED",updated_at=utcnow())).rowcount
+
+
+def reject_invalid_pending(db, question_id, expected_review="PENDING", expected_status="ACTIVE"):
+    questions = tables()[3]
+    return db.execute(questions.update().where(questions.c.id == question_id,questions.c.status == expected_status,
+        questions.c.review_status == expected_review).values(status="RESTRICTED",review_status="REJECTED",updated_at=utcnow())).rowcount
+
+
 def catalog_links(db, question_id, kind):
     table = Base.metadata.tables[kind]
     return [dict(row) for row in db.execute(select(table).where(table.c.question_id == question_id)).mappings()]

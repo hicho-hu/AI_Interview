@@ -15,8 +15,8 @@ from app.core.errors import require
 from app.core.security import utcnow
 from app.db import question_bank_repository as catalog
 from app.modules.question_language import is_chinese_question
-from app.modules.question_positions import question_positions, recruitment_positions
-from app.modules.question_quality import company_context, is_interview_prompt
+from app.modules.question_positions import question_positions, recruitment_positions, source_position_context
+from app.modules.question_quality import company_context, is_interview_prompt, is_publishable_prompt
 
 ALLOWED_LICENSES = {"MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "CC0-1.0"}
 QUESTION_HINTS = (
@@ -112,8 +112,9 @@ def question_candidates(text, options=None):
 
 
 class QuestionBankService:
-    def __init__(self, db, github_token="", chinese_only=True):
+    def __init__(self, db, github_token="", chinese_only=True, auto_publish=False):
         self.db, self.token, self.chinese_only = db, github_token, chinese_only
+        self.auto_publish = auto_publish
         # App metadata is intentionally obtained from the mapped application models.
         from app.db.models import Base
 
@@ -234,6 +235,8 @@ class QuestionBankService:
     def crawl_source(self, source, trigger):
         filtered_english = 0
         indexed_count = 0
+        published_count = 0
+        filtered_invalid_count = 0
         started, counts, errors = (
             utcnow(),
             {"scanned_count": 0, "created_count": 0, "duplicate_count": 0, "failed_count": 0},
@@ -320,8 +323,11 @@ class QuestionBankService:
 
                     claims = company_evidence(record["text"], catalog.companies(self.db), allowed)
                     for candidate in question_candidates(record["text"], allowed):
-                        if self.chinese_only and not is_chinese_question(candidate):
+                        if (self.chinese_only or self.auto_publish) and not is_chinese_question(candidate):
                             filtered_english += 1
+                            continue
+                        if self.auto_publish and not is_publishable_prompt(candidate,record["path"],allowed.get("require_company",False)):
+                            filtered_invalid_count += 1
                             continue
                         digest = hash_text(candidate)
                         declaration = claims.get(digest)
@@ -345,6 +351,8 @@ class QuestionBankService:
                             self._associate(
                                 source, record, existing.id, candidate_companies, candidate, association_type
                             )
+                            if self.auto_publish:
+                                published_count += catalog.approve_pending_question(self.db,existing.id)
                             continue
                         allowed = source["include_json"] or {}
                         skill_words = set(
@@ -400,11 +408,15 @@ class QuestionBankService:
                             self._associate(
                                 source, record, existing.id, candidate_companies, candidate, association_type
                             )
+                            if self.auto_publish:
+                                published_count += catalog.approve_pending_question(self.db,existing.id)
                             continue
                         counts["created_count"] += 1
                         self._associate(
                             source, record, question_id, candidate_companies, candidate, association_type
                         )
+                        if self.auto_publish:
+                            published_count += catalog.approve_pending_question(self.db,question_id)
                 except Exception as exc:
                     counts["failed_count"] += 1
                     errors.append(str(exc)[:180])
@@ -413,6 +425,8 @@ class QuestionBankService:
             counts["failed_count"] += len(fetch_errors)
             errors.extend(fetch_errors)
             cursor["filtered_english_count"] = filtered_english
+            cursor["automatic_published_count"] = published_count
+            cursor["filtered_invalid_count"] = filtered_invalid_count
             self.db.execute(
                 self.sources.update()
                 .where(self.sources.c.id == source["id"])
@@ -445,14 +459,15 @@ class QuestionBankService:
             )
         )
         return {"run_id": run_id, "source_id": source["id"], "status": status, **counts,
-                "indexed_count": indexed_count, "filtered_english_count": filtered_english, "errors": errors}
+                "indexed_count": indexed_count, "filtered_english_count": filtered_english,
+                "automatic_published_count":published_count,"filtered_invalid_count":filtered_invalid_count,"errors": errors}
 
     def _associate(self, source, record, question_id, companies, question, association_type="PUBLIC_REPORT"):
         if companies:
             catalog.bind_question(self.db, question_id, companies, record["url"], association_type)
             for company in companies:
                 catalog.store_source_entry(self.db, source, record, company, question_id)
-        codes = question_positions(question, record["path"], source["include_json"] or {})
+        codes = question_positions(question, source_position_context(source,record["path"]), source["include_json"] or {})
         catalog.bind_positions(self.db, question_id, codes)
 
     def _metadata_records(self, source):
