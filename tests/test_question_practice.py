@@ -482,4 +482,4 @@ def test_initial_vip_product_is_published_and_repeat_setup_preserves_configurati
         for item in data(client.get("/api/v1/billing/products", headers=headers))["items"]
         if item["code"] == "VIP_MONTHLY"
     )
-    assert product["vip_days"] == 30 and product["amount_minor"] == 5990
+    assert product["vip_days"] == 30 and product["amount_minor"] == 2990

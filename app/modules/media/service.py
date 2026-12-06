@@ -332,6 +332,31 @@ class MediaService(Service):
             result.update(storage_backend="oss", object_key=row.object_key)
         return result
 
+    def direct_upload_ticket(self, asset_id):
+        row = owned(self.db, MediaAsset, asset_id, self.uid)
+        require(
+            row.status == "PENDING_UPLOAD" and aware(row.expires_at) > utcnow(),
+            "MEDIA_INVALID_STATE",
+            "文件已完成上传或已过期",
+            409,
+        )
+        identity = IdentityService(self.rt, self.db, self.uid)
+        identity.require_consents("PRIVACY", "TERMS")
+        if row.media_type in ("AUDIO", "VIDEO", "SESSION_AUDIO", "SESSION_VIDEO", "PRACTICE_AUDIO"):
+            identity.require_consents(
+                "MICROPHONE", *(["CAMERA"] if row.media_type in ("VIDEO", "SESSION_VIDEO") else [])
+            )
+        if row.media_type == "PRACTICE_AUDIO":
+            identity.require_consents("AI_PROCESSING")
+        signer = getattr(self.rt.storage, "direct_upload_url", None)
+        return {
+            "asset_id": row.id,
+            "upload_url": signer(row) if signer else self.rt.storage.url(row, "upload"),
+            "method": "PUT",
+            "headers": {"Content-Type": row.mime_type},
+            "expires_in": self.rt.settings.upload_url_seconds,
+        }
+
     def complete(self, asset_id, data):
         row = owned(self.db, MediaAsset, asset_id, self.uid)
         if row.media_type == "RESUME":

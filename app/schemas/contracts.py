@@ -151,11 +151,27 @@ class Question(DTO):
     competency: Text = Field(max_length=120)
     question_type: str = Field(max_length=50)
     jd_evidence: Text = Field(max_length=1000)
+    sequence: int = Field(0, ge=0)
+    planner_slot_id: str = Field("", max_length=80)
+    category: Literal["work_experience", "career_overview", "jd_match", "technical", "general"] = "jd_match"
+    company: Optional[str] = Field(None, max_length=200)
+    source: Literal["resume", "jd", "answer"] = "jd"
+    keywords: list[str] = Field(default_factory=list, max_length=8)
+    evaluation_objective: str = Field("", max_length=300)
+    follow_up_directions: list[str] = Field(default_factory=list, max_length=8)
+    difficulty: Literal["easy", "medium", "hard"] = "medium"
+    resume_evidence: list[str] = Field(default_factory=list, max_length=8)
 
 
 class Plan(DTO):
     questions: list[Question] = Field(min_length=1, max_length=20)
     resume_job_matches: list[str] = Field(default_factory=list, max_length=20)
+    position_analysis: dict = Field(default_factory=dict)
+    resume_analysis: dict = Field(default_factory=dict)
+    interview_keywords: list[dict] = Field(default_factory=list)
+    technical_questions: list[dict] = Field(default_factory=list)
+    question_plan: list[dict] = Field(default_factory=list)
+    planning_policy: dict = Field(default_factory=dict)
 
 
 class Decision(DTO):

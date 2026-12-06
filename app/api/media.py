@@ -2,7 +2,7 @@ import hmac
 import time
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.responses import FileResponse
 from sqlalchemy import select
 
@@ -46,6 +46,18 @@ def upload(
     data: UploadInput, request: Request, db=Depends(db_session, scope="function"), user=Depends(current_user)
 ):
     return ok(request, service(MediaService, request, db, user).upload(data))
+
+
+@router.post("/media/{asset_id}/direct-upload-url", response_model=Envelope)
+def direct_upload_url(
+    asset_id: str,
+    request: Request,
+    response: Response,
+    db=Depends(db_session, scope="function"),
+    user=Depends(current_user),
+):
+    response.headers["Cache-Control"] = "private, no-store"
+    return ok(request, service(MediaService, request, db, user).direct_upload_ticket(asset_id))
 
 
 @router.post("/media/{asset_id}/complete", response_model=Envelope)

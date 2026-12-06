@@ -4,37 +4,15 @@ from app.core.errors import require
 from app.core.security import utcnow
 from app.db.entitlement_models import CreditAllocation, CreditBalance
 from app.db.models import Interview, Order, Usage, User
+from app.db.product_repository import configured, current
+from app.db.product_repository import pending as pending_product_order
 from app.db.repository import owned
+from app.modules.billing.catalog import DEFAULT_PRODUCTS as PRODUCTS
+from app.modules.billing.eligibility import enforce, order_policy
 from app.modules.shared import Service
 
 MODES = ("TEXT", "VOICE", "VIDEO")
 MODE_LABELS = {"TEXT": "文字", "VOICE": "语音", "VIDEO": "视频"}
-PRODUCTS = {
-    "SINGLE": {
-        "name": "单次文字训练",
-        "amount_minor": 990,
-        "credits": 1,
-        "interview_credits": {"TEXT": 1, "VOICE": 0, "VIDEO": 0},
-    },
-    "STARTER": {
-        "name": "多模式体验套餐",
-        "amount_minor": 3990,
-        "credits": 6,
-        "interview_credits": {"TEXT": 3, "VOICE": 2, "VIDEO": 1},
-    },
-    "PACK_10": {
-        "name": "10 次组合训练套餐",
-        "amount_minor": 6900,
-        "credits": 10,
-        "interview_credits": {"TEXT": 5, "VOICE": 3, "VIDEO": 2},
-    },
-    "MONTHLY": {
-        "name": "20 次组合训练套餐",
-        "amount_minor": 9900,
-        "credits": 20,
-        "interview_credits": {"TEXT": 10, "VOICE": 6, "VIDEO": 4},
-    },
-}
 
 
 def credit_balances(db, user):
@@ -160,24 +138,26 @@ class BillingService(Service):
 
     def order(self, data, key):
         def create():
-            from app.db.admin_models import OrderSnapshot, Product
+            from app.db.admin_models import OrderSnapshot
             from app.modules.growth.service import GrowthService
 
-            version = self.db.scalar(
-                select(Product)
-                .where(Product.code == data.product_code, Product.status == "PUBLISHED")
-                .order_by(Product.version.desc())
-                .limit(1)
-            )
+            user = self.lock_user()
+
+            version = current(self.db, data.product_code)
             product = (
                 {
                     name: getattr(version, name)
-                    for name in ("name", "amount_minor", "credits", "currency", "interview_credits", "vip_days")
+                    for name in ("name", "amount_minor", "credits", "currency", "interview_credits", "vip_days", "new_user_only", "new_user_window_days")
                 }
                 if version
-                else PRODUCTS.get(data.product_code)
+                else PRODUCTS.get(data.product_code) if not configured(self.db) else None
             )
             require(product, "PRODUCT_NOT_FOUND", "商品未上架", 404)
+            enforce(self.db, user, product)
+            if product.get("new_user_only", False):
+                existing = pending_product_order(self.db, self.uid, data.product_code)
+                if existing:
+                    return self.order_view(existing)
             row = Order(
                 user_id=self.uid,
                 product_code=data.product_code,
@@ -228,9 +208,11 @@ class BillingService(Service):
         )
 
         def pay_once():
-            self.lock_user()
+            user = self.lock_user()
             row = owned(self.db, Order, order_id, self.uid)
             require(row.status in ("PENDING", "PAID"), "BILLING_INVALID_STATE", "订单不可支付", 409)
+            if row.status == "PENDING":
+                enforce(self.db, user, order_policy(self.db, row))
             changed = self.db.execute(
                 update(Order)
                 .where(Order.id == order_id, Order.status == "PENDING")
@@ -311,6 +293,7 @@ class BillingService(Service):
         return self.idem(f"order:refund:{order_id}", key, {}, refund_once)
 
     def order_view(self, row):
+        policy = order_policy(self.db, row)
         return {
             **{
                 name: getattr(row, name)
@@ -325,6 +308,8 @@ class BillingService(Service):
                     "refunded_at",
                 )
             },
-            "interview_credits": self.order_credits(row),
-            "vip_days": self.order_vip_days(row),
+            "interview_credits": policy.get("interview_credits"),
+            "vip_days": int(policy.get("vip_days", 0)),
+            "new_user_only": bool(policy.get("new_user_only", False)),
+            "new_user_window_days": int(policy.get("new_user_window_days", 7)),
         }

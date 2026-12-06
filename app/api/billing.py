@@ -4,24 +4,26 @@ from fastapi import APIRouter, Depends, Header, Query, Request
 from sqlalchemy import func, select
 
 from app.api.dependencies import current_user, db_session, ok, service
+from app.db import product_repository
 from app.db.models import AICallLog, Order, Usage
+from app.db.product_repository import configured, published
 from app.db.repository import owned, page_query
-from app.modules.billing.service import PRODUCTS, BillingService
+from app.modules.billing.catalog import default_catalog
+from app.modules.billing.eligibility import eligibility
+from app.modules.billing.service import BillingService
 from app.schemas.contracts import Envelope, OrderInput
 
 router = APIRouter(prefix="/billing", tags=["权益与订单"])
 
 
-def catalog(db):
-    from app.db.admin_models import Product
-
-    rows = db.scalars(
-        select(Product)
-        .where(Product.status == "PUBLISHED")
-        .order_by(Product.version.desc(), Product.code)
-    ).all()
-    configured = {
-        r.code: {
+def catalog(db, user=None):
+    rows = published(db)
+    items = {}
+    for r in rows:
+        # The first row for each code has the greatest published version.
+        if r.code in items:
+            continue
+        items[r.code] = {
             "code": r.code,
             "kind": r.kind,
             "name": r.name,
@@ -32,20 +34,17 @@ def catalog(db):
             "version": r.version,
             "vip_days": r.vip_days,
             "validity_days": r.validity_days,
+            "original_minor": r.original_minor,
+            "description": r.description,
+            "new_user_only": r.new_user_only,
+            "new_user_window_days": r.new_user_window_days,
         }
-        for r in rows
-    }
-    if configured:
-        return list(configured.values())
-    return [
-        {
-            "code": k,
-            **v,
-            "kind": "SINGLE" if k == "SINGLE" else "PACK",
-            "currency": "CNY",
-        }
-        for k, v in PRODUCTS.items()
-    ]
+    result = list(items.values()) if items or configured(db) else default_catalog()
+    if user is not None:
+        paid = product_repository.has_paid(db, user.id)
+        for item in result:
+            item.update(eligibility(user, item, paid))
+    return result
 
 
 @router.get("/products", response_model=Envelope)
@@ -53,7 +52,7 @@ def products(request: Request, db=Depends(db_session, scope="function"), user=De
     return ok(
         request,
         {
-            "items": catalog(db),
+            "items": catalog(db, user),
             "payment_enabled": False,
             "mock_payment_enabled": request.app.state.runtime.settings.mock_payment_enabled,
             "development_mock_payment": request.app.state.runtime.settings.mock_payment_enabled,

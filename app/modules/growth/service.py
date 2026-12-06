@@ -32,7 +32,7 @@ class GrowthService(Service):
                 "id": None,
                 "version": 0,
                 "enabled": True,
-                "threshold": 3,
+                "threshold": 1,
                 "inviter_rewards": {"TEXT": 1, "VOICE": 0, "VIDEO": 0},
                 "invitee_rewards": {"TEXT": 1, "VOICE": 0, "VIDEO": 0},
             }

@@ -12,7 +12,7 @@ from app.db.models import Base
 from app.db.question_catalog_data_v1 import company_rows, position_rows
 from app.modules.question_bank import QuestionBankService, hash_text, question_candidates
 from app.modules.question_company_evidence import company_evidence
-from tests.conftest import interview, job, login
+from tests.conftest import data, interview, login
 
 
 def setup_bank(tmp_path):
@@ -249,9 +249,9 @@ def test_unapproved_source_never_requests_or_ingests_content(tmp_path):
         engine.dispose()
 
 
-def test_interview_plan_selects_an_approved_resume_matched_question(client):
+def test_interview_plan_selects_an_approved_jd_matched_question(client):
     headers, _ = login(client)
-    job_id = job(client, headers)
+    job_id = data(client.post("/api/v1/job-profiles", headers=headers, json={"job_title": "Python 后端工程师", "jd_text": "负责 Python 和 FastAPI API 服务开发；保障并发安全", "seniority": "SENIOR"}))["id"]
     runtime = client.app.state.runtime
     with runtime.db.session() as db:
         service = QuestionBankService(db)
@@ -262,7 +262,7 @@ def test_interview_plan_selects_an_approved_resume_matched_question(client):
             .insert()
             .values(
                 id="question-bank-integration-1",
-                question_text="在你负责的 Python 项目中，如何保障 FastAPI 服务的并发安全？",
+                question_text="假设使用 Python 开发 API，如何保障 FastAPI 服务的并发安全？",
                 question_type="项目经验",
                 job_families_json=["BACKEND"],
                 skills_json=["Python", "FastAPI"],
@@ -277,7 +277,7 @@ def test_interview_plan_selects_an_approved_resume_matched_question(client):
                 frequency_score=80,
                 language="zh-CN",
                 difficulty="MEDIUM",
-                normalized_hash=hash_text("在你负责的 Python 项目中，如何保障 FastAPI 服务的并发安全？"),
+                normalized_hash=hash_text("假设使用 Python 开发 API，如何保障 FastAPI 服务的并发安全？"),
                 source_id=source["id"],
                 source_url="https://github.com/example/questions.md",
                 source_path="questions.md",

@@ -1,0 +1,224 @@
+{
+  "products": [
+    {
+      "id": "0b570ba4-86f3-4642-b7a7-c7709a0801ea",
+      "created_at": "2026-11-04 12:21:41.218129+00:00",
+      "updated_at": "2026-11-04 12:21:46.006859+00:00",
+      "code": "Q_1",
+      "version": 1,
+      "name": "季卡-每天一练",
+      "kind": "QUARTER",
+      "amount_minor": 5990,
+      "original_minor": 17990,
+      "credits": 380,
+      "validity_days": 30,
+      "currency": "CNY",
+      "description": "",
+      "status": "PUBLISHED",
+      "created_by": "15b69739-c230-4475-a5a5-e8e7df980912",
+      "published_at": "2026-11-04 12:21:46.002234+00:00",
+      "interview_credits": {
+        "TEXT": 200,
+        "VIDEO": 90,
+        "VOICE": 90
+      },
+      "vip_days": 0
+    },
+    {
+      "id": "2efa2294-a4eb-4a51-8cd6-072ec097da11",
+      "created_at": "2026-11-01 15:09:54.980801+00:00",
+      "updated_at": "2026-11-01 15:51:52.925799+00:00",
+      "code": "T_2",
+      "version": 1,
+      "name": "三次卡",
+      "kind": "SINGLE",
+      "amount_minor": 1990,
+      "original_minor": 3870,
+      "credits": 3,
+      "validity_days": 30,
+      "currency": "CNY",
+      "description": "",
+      "status": "PUBLISHED",
+      "created_by": "15b69739-c230-4475-a5a5-e8e7df980912",
+      "published_at": "2026-11-01 15:51:52.921079+00:00",
+      "interview_credits": null,
+      "vip_days": 0
+    },
+    {
+      "id": "3d84c69b-d5ef-4dfc-ad82-a7d54815d83c",
+      "created_at": "2026-11-04 12:20:21.431379+00:00",
+      "updated_at": "2026-11-04 12:20:25.118873+00:00",
+      "code": "M_2",
+      "version": 1,
+      "name": "月卡-每周三练",
+      "kind": "MONTH",
+      "amount_minor": 2990,
+      "original_minor": 5990,
+      "credits": 60,
+      "validity_days": 30,
+      "currency": "CNY",
+      "description": "",
+      "status": "PUBLISHED",
+      "created_by": "15b69739-c230-4475-a5a5-e8e7df980912",
+      "published_at": "2026-11-04 12:20:25.114813+00:00",
+      "interview_credits": {
+        "TEXT": 30,
+        "VIDEO": 15,
+        "VOICE": 15
+      },
+      "vip_days": 0
+    },
+    {
+      "id": "65620a5b-0aa1-4f43-bfd5-bd8faafb5030",
+      "created_at": "2026-11-01 15:08:37.647140+00:00",
+      "updated_at": "2026-11-01 15:51:55.252262+00:00",
+      "code": "T_1",
+      "version": 1,
+      "name": "单次卡",
+      "kind": "SINGLE",
+      "amount_minor": 990,
+      "original_minor": 1290,
+      "credits": 1,
+      "validity_days": 30,
+      "currency": "CNY",
+      "description": "",
+      "status": "PUBLISHED",
+      "created_by": "15b69739-c230-4475-a5a5-e8e7df980912",
+      "published_at": "2026-11-01 15:51:55.249090+00:00",
+      "interview_credits": null,
+      "vip_days": 0
+    },
+    {
+      "id": "8088984b-240f-45dc-bb70-2f696b065201",
+      "created_at": "2026-11-04 12:19:02.339617+00:00",
+      "updated_at": "2026-11-04 12:19:07.651394+00:00",
+      "code": "T_4",
+      "version": 1,
+      "name": "进阶包",
+      "kind": "SINGLE",
+      "amount_minor": 1990,
+      "original_minor": 5990,
+      "credits": 16,
+      "validity_days": 30,
+      "currency": "CNY",
+      "description": "",
+      "status": "PUBLISHED",
+      "created_by": "15b69739-c230-4475-a5a5-e8e7df980912",
+      "published_at": "2026-11-04 12:19:07.647235+00:00",
+      "interview_credits": {
+        "TEXT": 10,
+        "VIDEO": 3,
+        "VOICE": 3
+      },
+      "vip_days": 0
+    },
+    {
+      "id": "81a10b5b-ce7e-4d33-bb3c-9fae0c7ecad1",
+      "created_at": "2026-11-01 15:11:03.548311+00:00",
+      "updated_at": "2026-11-01 15:51:50.271557+00:00",
+      "code": "M_1",
+      "version": 1,
+      "name": "月卡",
+      "kind": "SINGLE",
+      "amount_minor": 5990,
+      "original_minor": 7290,
+      "credits": 100,
+      "validity_days": 30,
+      "currency": "CNY",
+      "description": "",
+      "status": "PUBLISHED",
+      "created_by": "15b69739-c230-4475-a5a5-e8e7df980912",
+      "published_at": "2026-11-01 15:51:50.260241+00:00",
+      "interview_credits": null,
+      "vip_days": 0
+    },
+    {
+      "id": "9102688f-e312-40eb-bc29-89d83012a4ce",
+      "created_at": "2026-11-04 12:07:58.199496+00:00",
+      "updated_at": "2026-11-04 12:08:35.753755+00:00",
+      "code": "T_3",
+      "version": 1,
+      "name": "新人专享优惠包",
+      "kind": "SINGLE",
+      "amount_minor": 190,
+      "original_minor": 1990,
+      "credits": 6,
+      "validity_days": 30,
+      "currency": "CNY",
+      "description": "",
+      "status": "PUBLISHED",
+      "created_by": "15b69739-c230-4475-a5a5-e8e7df980912",
+      "published_at": "2026-11-04 12:08:35.739025+00:00",
+      "interview_credits": {
+        "TEXT": 3,
+        "VIDEO": 1,
+        "VOICE": 2
+      },
+      "vip_days": 0
+    },
+    {
+      "id": "b23fe5e6-5a8d-4a22-92d4-c02d1affe712",
+      "created_at": "2026-11-18 13:07:47.133617+00:00",
+      "updated_at": "2026-11-18 13:07:47.148277+00:00",
+      "code": "VIP_MONTHLY",
+      "version": 1,
+      "name": "VIP月卡",
+      "kind": "MONTH",
+      "amount_minor": 5990,
+      "original_minor": 5990,
+      "credits": 0,
+      "validity_days": 30,
+      "currency": "CNY",
+      "description": "VIP有效期内解锁全部已发布大厂真题，支持AI追问与单题多维复盘。",
+      "status": "PUBLISHED",
+      "created_by": "15b69739-c230-4475-a5a5-e8e7df980912",
+      "published_at": "2026-11-18 13:07:47.145874+00:00",
+      "interview_credits": {
+        "TEXT": 0,
+        "VIDEO": 0,
+        "VOICE": 0
+      },
+      "vip_days": 30
+    }
+  ],
+  "invitations": [
+    {
+      "id": "5e6de446-a158-46f9-8b56-58553966ac0f",
+      "created_at": "2026-11-04 12:10:38.361059+00:00",
+      "updated_at": "2026-11-04 12:10:38.361083+00:00",
+      "version": 1,
+      "enabled": false,
+      "threshold": 3,
+      "inviter_rewards": {
+        "TEXT": 1,
+        "VIDEO": 0,
+        "VOICE": 0
+      },
+      "invitee_rewards": {
+        "TEXT": 1,
+        "VIDEO": 0,
+        "VOICE": 0
+      },
+      "created_by": "15b69739-c230-4475-a5a5-e8e7df980912"
+    },
+    {
+      "id": "7b9171ce-bc22-4bda-8140-bee9bea4d8ac",
+      "created_at": "2026-11-04 12:11:31.482636+00:00",
+      "updated_at": "2026-11-04 12:11:31.482642+00:00",
+      "version": 2,
+      "enabled": true,
+      "threshold": 1,
+      "inviter_rewards": {
+        "TEXT": 3,
+        "VIDEO": 1,
+        "VOICE": 1
+      },
+      "invitee_rewards": {
+        "TEXT": 1,
+        "VIDEO": 1,
+        "VOICE": 1
+      },
+      "created_by": "15b69739-c230-4475-a5a5-e8e7df980912"
+    }
+  ]
+}

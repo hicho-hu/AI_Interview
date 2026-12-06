@@ -3,7 +3,7 @@
 import hashlib
 from datetime import date, datetime, timedelta, timezone
 
-from sqlalchemy import func, select, update
+from sqlalchemy import select, update
 
 from app.core.errors import require
 from app.core.security import new_id, utcnow
@@ -27,7 +27,7 @@ from app.modules.billing.service import BillingService, credit_balances
 from app.modules.interview.service import InterviewService
 from app.modules.shared import Service, dump
 
-PRODUCT_FIELDS = "id code version name kind amount_minor original_minor credits interview_credits vip_days validity_days currency description status published_at created_at"
+PRODUCT_FIELDS = "id code version name kind amount_minor original_minor credits interview_credits vip_days new_user_only new_user_window_days validity_days currency description status published_at created_at"
 ORDER_FIELDS = "id user_id product_code amount_minor credits currency status paid_at refunded_at provider_trade_no created_at"
 QUALITY_FIELDS = "id interview_id assignee_id created_by reason status tags conclusion created_at"
 
@@ -280,10 +280,14 @@ class AdminService(Service):
         return svc.regenerate(row, key)
 
     def product(self, data):
-        version = (
-            self.db.scalar(select(func.max(Product.version)).where(Product.code == data.code)) or 0
-        ) + 1
+        from app.db.product_repository import latest
+
+        previous = latest(self.db, data.code)
+        version = (previous.version if previous else 0) + 1
         payload = data.model_dump(exclude={"reason"})
+        for name in ("new_user_only", "new_user_window_days"):
+            if previous and name not in data.model_fields_set:
+                payload[name] = getattr(previous, name)
         row = Product(**payload, version=version, created_by=self.admin.id)
         self.db.add(row)
         self.db.flush()
@@ -295,6 +299,9 @@ class AdminService(Service):
         require(row.status in ("DRAFT", "IN_REVIEW"), "PRODUCT_INVALID_STATE", "仅未上线商品可直接编辑", 409)
         require(data.code == row.code, "PRODUCT_CODE_IMMUTABLE", "商品 SKU 不可修改", 409)
         payload = data.model_dump(exclude={"reason", "code"})
+        for name in ("new_user_only", "new_user_window_days"):
+            if name not in data.model_fields_set:
+                payload.pop(name, None)
         for name, value in payload.items():
             setattr(row, name, value)
         self.audit("PRODUCT_DRAFT_UPDATED", row.id, data.reason)

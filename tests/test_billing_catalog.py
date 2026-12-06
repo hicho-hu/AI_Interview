@@ -6,7 +6,7 @@ def test_customer_catalog_uses_published_admin_products_and_exposes_card_kind(cl
     headers, _ = login(client)
     admin, _ = admin_login(client)
     catalog = data(client.get("/api/v1/billing/products", headers=headers))
-    assert {item["code"] for item in catalog["items"]} == {"SINGLE", "STARTER", "PACK_10", "MONTHLY"}
+    assert {item["code"] for item in catalog["items"]} == {"SINGLE", "STARTER", "PACK_10", "MONTHLY", "VIP_MONTHLY"}
     products = [
         ("CATALOG_YEAR", "YEAR"),
         ("CATALOG_MONTH", "MONTH"),

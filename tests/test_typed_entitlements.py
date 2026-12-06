@@ -69,6 +69,26 @@ def balance(client, headers):
 
 
 def buy(client, headers, product="STARTER", key="order"):
+    # These tests exercise typed-credit accounting independently of retail package changes.
+    if product in ("SINGLE", "STARTER"):
+        admin, _ = admin_login(client)
+        code = "TEST_TYPED_" + product
+        rt = client.app.state.runtime
+        from app.db.admin_models import Product
+
+        with rt.db.session() as db:
+            exists = db.scalar(select(Product.id).where(Product.code == code))
+        if not exists:
+            payload = {
+                "code": code, "name": "分类权益测试商品", "kind": "PACK", "amount_minor": 1000,
+                "original_minor": 1000, "validity_days": 30,
+                "interview_credits": {"TEXT": 1, "VOICE": 0, "VIDEO": 0} if product == "SINGLE" else BUNDLE,
+                "reason": "测试分类次数预占与退还，独立于运营定价",
+            }
+            draft = data(client.post("/api/v1/admin/products", headers={**admin, "Idempotency-Key": "fixture-" + code}, json=payload))
+            data(client.post(f"/api/v1/admin/products/{draft['id']}/publish", headers=admin,
+                json={"reason": "发布分类次数测试夹具"}))
+        product = code
     order = data(
         client.post(
             "/api/v1/billing/orders",

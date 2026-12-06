@@ -7,11 +7,12 @@ from sqlalchemy import select
 from app.core.errors import require
 from app.db.admin_models import AdminUser, Product
 from app.modules.admin.service import AdminService
+from app.modules.billing.catalog import DEFAULT_PRODUCTS
 from app.runtime import Runtime
 from app.schemas.admin import ProductInput
 
 
-def setup_vip_product(rt, db, amount_minor=5990, days=30):
+def setup_vip_product(rt, db, amount_minor=2990, days=30):
     existing = db.scalar(
         select(Product).where(Product.code == "VIP_MONTHLY").order_by(Product.version.desc()).limit(1)
     )
@@ -27,7 +28,7 @@ def setup_vip_product(rt, db, amount_minor=5990, days=30):
     service = AdminService(rt, db, admin)
     payload = ProductInput(
         code="VIP_MONTHLY",
-        name="VIP月卡",
+        name="真题VIP月卡",
         kind="MONTH",
         amount_minor=amount_minor,
         original_minor=amount_minor,
@@ -48,7 +49,7 @@ def setup_vip_product(rt, db, amount_minor=5990, days=30):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--amount-minor", type=int, default=5990)
+    parser.add_argument("--amount-minor", type=int, default=DEFAULT_PRODUCTS["VIP_MONTHLY"]["amount_minor"])
     parser.add_argument("--days", type=int, default=30)
     args = parser.parse_args()
     rt = Runtime()

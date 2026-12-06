@@ -7,7 +7,7 @@ from app.schemas.admin import ModeCredits, Reason
 
 class InvitationConfigInput(Reason):
     enabled: bool = True
-    threshold: int = Field(3, ge=1, le=10000)
+    threshold: int = Field(1, ge=1, le=10000)
     inviter_rewards: ModeCredits
     invitee_rewards: ModeCredits
 

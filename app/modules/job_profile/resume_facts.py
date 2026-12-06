@@ -29,7 +29,7 @@ COMPANY = re.compile(
 
 
 def resume_facts(text):
-    lines = list(dict.fromkeys(line.strip() for line in text.splitlines() if line.strip()))
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
     sections = {key: [] for key in HEADINGS}
     section = None
     for line in lines:
@@ -43,6 +43,7 @@ def resume_facts(text):
         line for line in lines if DATE.search(line) or COMPANY.search(line)
     ]
     employment = []
+    offsets = []
     for index, line in enumerate(work):
         match = COMPANY.search(line)
         if (
@@ -64,13 +65,17 @@ def resume_facts(text):
         employment.append(
             {
                 "company": company,
-                "role": "",
+                "role": re.sub(r"(?:19|20)\d{2}(?:[年./-]\d{1,2}月?)?|至今|present|current", "", line[match.end():], flags=re.I).strip(" |｜-—~至"),
                 "start_date": date_values[0] if date_values else None,
                 "end_date": date_values[1] if len(date_values) > 1 else None,
                 "is_current": bool(re.search(r"至今|在职|present|current", line, re.I)),
-                "evidence": work[index : index + 3],
+                "evidence": [line],
             }
         )
+        offsets.append(index)
+    for position, item in enumerate(employment):
+        end = offsets[position + 1] if position + 1 < len(offsets) else len(work)
+        item["evidence"] = work[offsets[position]:end][:10]
     facts = {
         "summary": "\n".join((work or lines)[:8])[:1200],
         **{key: values[:50] for key, values in sections.items()},

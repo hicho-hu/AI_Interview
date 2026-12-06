@@ -216,6 +216,18 @@ def render_question_sync_sql():
         "SET NAMES utf8mb4;\n\n"+output.getvalue())
 
 
+def render_product_eligibility_sql():
+    output = io.StringIO()
+    config = Config(str(ROOT / "alembic.ini"), output_buffer=output)
+    config.attributes["database_url"] = "mysql+pymysql://placeholder:placeholder@localhost/placeholder"
+    command.upgrade(config, "m2b6d4e58a71:n3c7e5f69b82", sql=True)
+    return normalize_sql("-- 2026-12-06 新手礼包首单资格：m2b6d4e58a71 -> n3c7e5f69b82。\n"
+        "-- 商品新增仅限新用户标记及注册可购天数；默认7天，退款不恢复首单资格。\n"
+        "-- 补标历史T_3和启航类STARTER商品，不改价格、已付订单或用户余额。\n"
+        "-- 与Alembic upgrade head二选一；MySQL DDL隐式提交，执行前备份。\n"
+        "SET NAMES utf8mb4;\n\n" + output.getvalue())
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -231,6 +243,7 @@ def main():
             "practice-reports-feedback",
             "question-collection",
             "question-sync",
+            "product-eligibility",
         ],
         default="bootstrap",
     )
@@ -262,6 +275,7 @@ def main():
         "practice-reports-feedback": render_practice_reports_feedback_sql(),
         "question-collection": render_question_collection_sql(),
         "question-sync": render_question_sync_sql(),
+        "product-eligibility": render_product_eligibility_sql(),
     }
     print(
         json.dumps(artifacts, ensure_ascii=False) if args.json else artifacts[args.kind],

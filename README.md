@@ -61,7 +61,7 @@ mysql --default-character-set=utf8mb4 -h 127.0.0.1 -P 3306 -u root AI_Interview 
 
 ## 首次启动基础数据
 
-建表后运行 `.venv/bin/python -m scripts.export_initial_data_sql`，生成可导入的 `var/bootstrap/init_ai_interview_mysql.sql` 和仅本地保存的管理员凭证。初始化包含超级管理员、4 个默认权益套餐、邀请奖励配置及审计，重复导入保留已有配置。角色权限由代码内置，无需额外角色表。生成、RDS 导入及 MFA 说明见 [首次启动基础数据](docs/initial-data.md)，共享模板为 [init_ai_interview_mysql.sql](docs/sql/init_ai_interview_mysql.sql)。
+建表后运行 `.venv/bin/python -m scripts.export_initial_data_sql`，生成可导入的 `var/bootstrap/init_ai_interview_mysql.sql` 和仅本地保存的管理员凭证。初始化包含超级管理员、5 个默认权益套餐、邀请奖励配置及审计，重复导入保留已有配置。角色权限由代码内置，无需额外角色表。生成、RDS 导入及 MFA 说明见 [首次启动基础数据](docs/initial-data.md)，共享模板为 [init_ai_interview_mysql.sql](docs/sql/init_ai_interview_mysql.sql)。
 
 ## 已实现的功能
 

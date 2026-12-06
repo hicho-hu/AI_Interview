@@ -1,5 +1,5 @@
 -- AI 模拟面试服务：MySQL 8.4 全新建库 SQL（含中文表注释和全部字段注释）
--- 当前结构对应 Alembic 版本 m2b6d4e58a71，包含 62 张业务表和 1 张迁移版本表。
+-- 当前结构对应 Alembic 版本 n3c7e5f69b82，包含 62 张业务表和 1 张迁移版本表。
 -- 仅在空数据库中执行；已有数据库请使用 alembic upgrade head；不要直接执行本建库 SQL。
 -- 不包含业务数据或凭证；ID、状态及时间等 ORM 客户端默认值由应用写入。
 -- 示例：mysql --default-character-set=utf8mb4 -h 127.0.0.1 -u root AI_Interview < docs/sql/ai_interview_mysql.sql
@@ -447,6 +447,8 @@ CREATE TABLE product_skus (
     published_at DATETIME(6) COMMENT '发布时间（UTC）',
     interview_credits JSON COMMENT '按面试类型发放的次数：TEXT=文字、VOICE=语音、VIDEO=视频；NULL=历史通用次数套餐',
     vip_days INTEGER NOT NULL COMMENT '购买商品后发放的VIP有效天数，单位天；0=不含VIP，按订单快照发放' DEFAULT '0',
+    new_user_only BOOL NOT NULL COMMENT '是否仅限新用户首单：须在注册时限内且从未成功支付；退款不恢复资格' DEFAULT false,
+    new_user_window_days INTEGER NOT NULL COMMENT '新用户首单可购注册时限，单位24小时天数，1至365天；仅new_user_only为真时生效' DEFAULT '7',
     PRIMARY KEY (id),
     CONSTRAINT uq_product_sku_version UNIQUE (code, version),
     FOREIGN KEY(created_by) REFERENCES admin_users (id)
@@ -1159,4 +1161,4 @@ INSERT INTO question_practice_rules (id, created_at, updated_at, version, enable
 
 INSERT INTO user_uid_sequences (name, next_uid) SELECT 'users', COALESCE(MAX(uid) + 1, 10000000) FROM users HAVING NOT EXISTS (SELECT 1 FROM user_uid_sequences WHERE name = 'users');
 
-INSERT INTO alembic_version (version_num) VALUES ('m2b6d4e58a71');
+INSERT INTO alembic_version (version_num) VALUES ('n3c7e5f69b82');

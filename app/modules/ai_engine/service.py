@@ -2,14 +2,23 @@ from datetime import timedelta
 
 from sqlalchemy import select
 
-from app.core.errors import require
+from app.core.errors import BusinessError, require
 from app.core.security import new_id, utcnow
 from app.core.state import transition
 from app.db.models import InterviewPlan, JobProfile, MediaAsset, ResumeAsset, Turn
 from app.modules.identity.service import IdentityService
 from app.modules.interview.pacing import time_budget
+from app.modules.interview.planner import (
+    VERSION,
+    annotate_plan,
+    build_blueprint,
+    eligible_bank,
+    planning_slots,
+    skills_in,
+    validate_question,
+)
 from app.modules.interview.service import InterviewService
-from app.modules.job_profile.resume_facts import recent_employment
+from app.modules.job_profile.resume_facts import recent_employment, resume_facts
 from app.modules.shared import Service
 from app.providers.ai import decode_audio
 from app.providers.live import audio_turn, live_sink, publish
@@ -35,17 +44,50 @@ class EngineService(Service):
             "jd_evidence": evidence,
         }
 
-    def career_context(self, row):
+    def career_context(self, row, overview=""):
         resume = self.db.get(ResumeAsset, row.resume_asset_id) if row.resume_asset_id else None
-        structure = self.decrypt_json(resume.summary_encrypted, {}) if resume else {}
+        raw = self.rt.security.decrypt(resume.text_encrypted) if resume and resume.text_encrypted else ""
+        # Reindex existing resumes too, without rewriting their encrypted source.
+        structure = (
+            resume_facts(raw) if raw else self.decrypt_json(resume.summary_encrypted, {}) if resume else {}
+        )
         return {
             "resume": structure,
             "recent_employers": recent_employment(structure),
-            "resume_excerpt": self.rt.security.decrypt(resume.text_encrypted)[:16000]
-            if resume and resume.text_encrypted
-            else "",
-            "employment_focus": "优先围绕最近两家公司的职责、项目、个人贡献和技术权衡；无法确认时先询问，不编造任职经历。",
+            "resume_excerpt": raw,
+            "career_overview": overview,
+            "employment_focus": "优先最近一两段真实经历，技术与JD相关；未知事实先确认，不编造。",
         }
+
+    def blueprint(self, row, career):
+        job = self.db.get(JobProfile, row.job_profile_id)
+        return build_blueprint(
+            career,
+            job.job_title,
+            self.rt.security.decrypt(job.jd_encrypted),
+            self.decrypt_json(job.profile_encrypted),
+            job.seniority,
+            row.config_json,
+        )
+
+    def bank_choice(self, items, slot, blueprint, previous):
+        for item in items:
+            if not eligible_bank(item, slot, blueprint):
+                continue
+            try:
+                question = validate_question(
+                    self._bank_question(item, slot["jd_evidence"]), slot, blueprint, previous
+                )
+                question = Question.model_validate(question).model_dump()
+            except (BusinessError, ValueError):
+                continue
+            return question, {
+                "item_id": item["id"],
+                "source_id": item["source_id"],
+                "attribution": item["attribution"],
+                "match_reason": "仅补充规划中的JD或专业题；技术有依据且不假设个人经历",
+            }
+        return None, None
 
     def prepare(self, row):
         if row.status != "PREPARING":
@@ -53,34 +95,23 @@ class EngineService(Service):
         IdentityService(self.rt, self.db, self.uid).require_consents("PRIVACY", "TERMS", "AI_PROCESSING")
         job = self.db.get(JobProfile, row.job_profile_id)
         jd = self.rt.security.decrypt(job.jd_encrypted)
+        career = self.career_context(row)
+        blueprint = self.blueprint(row, career)
+        slots = planning_slots(blueprint, row.config_json["question_count"])
 
         def validate(plan):
-            require(
-                len(plan["questions"]) == row.config_json["question_count"],
-                "AI_OUTPUT_INVALID",
-                "面试计划题数不符",
-                502,
-            )
-            require(
-                all(q["jd_evidence"] in jd for q in plan["questions"]),
-                "AI_OUTPUT_INVALID",
-                "问题未提供真实 JD 证据",
-                502,
-            )
-            require(
-                len({q["text"] for q in plan["questions"]}) == len(plan["questions"]),
-                "AI_OUTPUT_INVALID",
-                "面试计划包含重复问题",
-                502,
-            )
+            require(len(plan["questions"]) == len(slots), "AI_OUTPUT_INVALID", "面试计划题数不符", 502)
+            previous = []
+            for index, question in enumerate(plan["questions"]):
+                question = validate_question(question, slots[index], blueprint, previous)
+                plan["questions"][index] = question
+                previous.append(question["text"])
 
-        career = self.career_context(row)
-        job_profile = self.decrypt_json(job.profile_encrypted)
-        from app.modules.question_bank import QuestionBankService, hash_text
+        from app.modules.question_bank import QuestionBankService
 
         bank_items = QuestionBankService(self.db, self.rt.settings.github_token).match(
             job.job_title,
-            job_profile,
+            self.decrypt_json(job.profile_encrypted),
             career,
             row.config_json["language"],
             limit=row.config_json["question_count"],
@@ -93,19 +124,24 @@ class EngineService(Service):
             "plan",
             {
                 "job_title": job.job_title,
+                "target_position": job.job_title,
+                "seniority": job.seniority,
                 "jd_text": jd,
                 "job_profile": self.decrypt_json(job.profile_encrypted),
                 **career,
+                "resume_excerpt": career["resume_excerpt"][:16000],
+                "planning_slots": slots,
+                "planning_weights": blueprint["base_weights"],
+                "weights_usage": "question_allocation_only_not_scoring",
                 "licensed_question_examples": [
                     {
                         "question": item["question_text"],
                         "tags": item["knowledge_points_json"],
-                        "public_interview_company_associations": item["company_labels_json"],
                         "source_attribution": item["attribution"],
                     }
                     for item in bank_items[:12]
                 ],
-                "company_label_policy": "公司标签表示公开面经关联，不代表企业官方题目或官方确认。",
+                "question_bank_policy": "题库仅作JD/技术参考，不得覆盖最近公司经历题，不将公开面经公司标签当作候选人雇主。",
                 "config": row.config_json,
                 "time_budget": time_budget(row.config_json, 0),
             },
@@ -114,28 +150,25 @@ class EngineService(Service):
             request_id=self.rid,
             validate=validate,
         )
-        # Establish chronology before drilling into projects, including sessions with no resume.
-        companies = [item["company"] for item in self.career_context(row)["recent_employers"]]
-        if row.config_json["language"] == "en-US":
-            intro = f"For the {job.job_title} role, please introduce your experience at your two most recent employers{(' (' + ', '.join(companies) + ')') if companies else ''}, including dates, responsibilities and a representative project. If you have no employment history, describe an internship or relevant project."
-        else:
-            intro = f"针对{job.job_title}岗位，请{'结合简历，' if row.resume_asset_id else ''}简要介绍您最近两家公司的就职时间、主要职责及代表性项目{('（' + '、'.join(companies) + '）') if companies else ''}。若尚无工作经历，可以介绍实习或相关项目。"
-        plan["questions"][0]["text"] = intro
         selections = {}
-        planned_hashes = {hash_text(item["text"]) for item in plan["questions"]}
-        bank_items = [item for item in bank_items if hash_text(item["question_text"]) not in planned_hashes]
-        for index, item in enumerate(bank_items[: max(0, len(plan["questions"]) - 1)], start=1):
-            plan["questions"][index] = self._bank_question(item, jd)
-            selections[str(index)] = {
-                "item_id": item["id"],
-                "source_id": item["source_id"],
-                "attribution": item["attribution"],
-                "match_reason": "岗位、技术栈及简历经历标签匹配",
-            }
+        used = set()
+        for index, slot in enumerate(slots):
+            others = [q["text"] for position, q in enumerate(plan["questions"]) if position != index]
+            question, selection = self.bank_choice(
+                [item for item in bank_items if item["id"] not in used], slot, blueprint, others
+            )
+            if question:
+                plan["questions"][index] = question
+                selections[str(index)] = selection
+                used.add(selection["item_id"])
         plan["bank_selections"] = selections
+        annotate_plan(plan, blueprint)
         self.db.add(
             InterviewPlan(
-                interview_id=row.id, plan_encrypted=self.encrypt_json(plan), model_name=self.rt.model_name
+                interview_id=row.id,
+                plan_encrypted=self.encrypt_json(plan),
+                model_name=self.rt.model_name,
+                prompt_version=VERSION,
             )
         )
         self.new_turn(row, plan["questions"][0], 0)
@@ -277,6 +310,16 @@ class EngineService(Service):
         follow_count = sum(t.turn_type == "FOLLOW_UP" for t in same_main)
         clarify_count = sum(t.turn_type == "CLARIFICATION" for t in same_main)
         config = row.config_json
+        stored_plan = self.db.scalar(select(InterviewPlan).where(InterviewPlan.interview_id == row.id))
+        plan_content = self.decrypt_json(stored_plan.plan_encrypted, {}) if stored_plan else {}
+        planned_questions = plan_content.get("questions", [])
+        active_plan = planned_questions[turn.main_index] if turn.main_index < len(planned_questions) else {}
+        overview = (
+            self.rt.security.decrypt(turns[0].transcript_encrypted)
+            if turns and turns[0].transcript_encrypted
+            else ""
+        )
+        career = self.career_context(row, overview)
         low_quality = not text.strip() or (turn.confidence is not None and turn.confidence < 0.6)
         budget = time_budget(config, orchestration.elapsed(row))
         if end_session or not budget["can_ask"]:
@@ -295,6 +338,28 @@ class EngineService(Service):
             }
         else:
             job = self.db.get(JobProfile, row.job_profile_id)
+
+            def validate_decision(result):
+                if result["action"] != "FOLLOW_UP" or not result.get("question"):
+                    return
+                allowed = set(
+                    skills_in(
+                        career["resume_excerpt"]
+                        + "\n"
+                        + career["career_overview"]
+                        + "\n"
+                        + text
+                        + "\n"
+                        + self.rt.security.decrypt(job.jd_encrypted)
+                    )
+                )
+                require(
+                    not (set(skills_in(result["question"])) - allowed),
+                    "AI_OUTPUT_INVALID",
+                    "追问不得引入无依据的技术经历",
+                    502,
+                )
+
             decision = self.rt.ai(
                 self.db,
                 self.uid,
@@ -302,11 +367,13 @@ class EngineService(Service):
                 {
                     "job_profile": self.decrypt_json(job.profile_encrypted),
                     "config": config,
-                    **self.career_context(row),
+                    **career,
+                    "resume_excerpt": career["resume_excerpt"][:16000],
+                    "job_title": job.job_title,
+                    "jd_text": self.rt.security.decrypt(job.jd_encrypted),
+                    "seniority": job.seniority,
+                    "current_question_plan": active_plan,
                     "time_budget": budget,
-                    "career_overview": self.rt.security.decrypt(turns[0].transcript_encrypted)
-                    if turns and turns[0].transcript_encrypted
-                    else "",
                     "question": self.rt.security.decrypt(turn.question_encrypted),
                     "answer": text,
                     "follow_up_count": follow_count,
@@ -326,6 +393,7 @@ class EngineService(Service):
                 row.id,
                 turn.id,
                 self.rid,
+                validate=validate_decision,
             )
         if decision["action"] == "FOLLOW_UP" and (
             not config["allow_follow_up"] or follow_count >= config["max_follow_ups"]
@@ -353,49 +421,42 @@ class EngineService(Service):
             decision["action"] = "FINISH"
             orchestration.schedule_report(row)
         else:
-            plan = self.db.scalar(select(InterviewPlan).where(InterviewPlan.interview_id == row.id))
-            bank = self.decrypt_json(plan.plan_encrypted)
+            plan = stored_plan
+            bank = plan_content
             index = turn.main_index + 1
-            if index >= len(bank["questions"]):
+            blueprint = self.blueprint(row, career)
+            slot = planning_slots(blueprint, index + 1)[index]
+            planned = bank["questions"][index] if index < len(bank["questions"]) else None
+            # Answers to the opening chronology question can change the focus of
+            # later questions. Replan each stale slot before it is asked.
+            if not planned or (
+                bank.get("planning_policy") and planned.get("planner_slot_id") != slot["planner_slot_id"]
+            ):
                 job = self.db.get(JobProfile, row.job_profile_id)
-                jd = self.rt.security.decrypt(job.jd_encrypted)
                 previous = [self.rt.security.decrypt(t.question_encrypted) for t in turns]
 
                 def validate(question):
-                    require(
-                        question["jd_evidence"] in jd and question["text"] not in previous,
-                        "AI_OUTPUT_INVALID",
-                        "补充问题必须引用岗位原文且不能重复",
-                        502,
-                    )
+                    normalized = validate_question(question, slot, blueprint, previous)
+                    question.update(normalized)
 
-                career = self.career_context(row)
-                career["experience_context"] = "\n".join(
-                    self.rt.security.decrypt(t.transcript_encrypted)
-                    for t in turns
-                    if t.status == "COMPLETED" and t.transcript_encrypted
-                )[-12000:]
-                job_profile = self.decrypt_json(job.profile_encrypted)
                 from app.modules.question_bank import QuestionBankService
 
                 candidates = QuestionBankService(self.db, self.rt.settings.github_token).match(
                     job.job_title,
-                    job_profile,
+                    self.decrypt_json(job.profile_encrypted),
                     career,
                     config["language"],
                     previous=previous,
-                    limit=1,
+                    limit=8,
                     seniority=job.seniority,
                     difficulty=config["difficulty"],
                 )
-                if candidates:
-                    question = self._bank_question(candidates[0], jd)
-                    bank.setdefault("bank_selections", {})[str(index)] = {
-                        "item_id": candidates[0]["id"],
-                        "source_id": candidates[0]["source_id"],
-                        "attribution": candidates[0]["attribution"],
-                        "match_reason": "结合岗位、技术栈及简历经历动态匹配",
-                    }
+                used = {item["item_id"] for item in bank.get("bank_selections", {}).values()}
+                question, selection = self.bank_choice(
+                    [item for item in candidates if item["id"] not in used], slot, blueprint, previous
+                )
+                if question:
+                    bank.setdefault("bank_selections", {})[str(index)] = selection
                 else:
                     question = self.rt.ai(
                         self.db,
@@ -403,16 +464,20 @@ class EngineService(Service):
                         "question",
                         {
                             "job_title": job.job_title,
-                            "jd_text": jd,
+                            "seniority": job.seniority,
+                            "jd_text": self.rt.security.decrypt(job.jd_encrypted),
                             "job_profile": self.decrypt_json(job.profile_encrypted),
                             "config": config,
                             **career,
+                            "resume_excerpt": career["resume_excerpt"][:16000],
+                            "planning_slot": slot,
                             "time_budget": time_budget(config, orchestration.elapsed(row)),
                             "question_number": index + 1,
                             "previous_questions": previous,
-                            "career_overview": self.rt.security.decrypt(turns[0].transcript_encrypted) or "",
                             "recent_answers": [
-                                self.rt.security.decrypt(t.transcript_encrypted) for t in turns[-4:]
+                                self.rt.security.decrypt(t.transcript_encrypted)
+                                for t in turns[-4:]
+                                if t.transcript_encrypted
                             ],
                         },
                         Question,
@@ -421,10 +486,16 @@ class EngineService(Service):
                         self.rid,
                         validate=validate,
                     )
-                bank["questions"].append(question)
+                if index >= len(bank["questions"]):
+                    bank["questions"].append(question)
+                else:
+                    bank["questions"][index] = question
+                    if not selection:
+                        bank.get("bank_selections", {}).pop(str(index), None)
+                annotate_plan(bank, blueprint)
                 plan.plan_encrypted = self.encrypt_json(bank)
             else:
-                question = bank["questions"][index]
+                question = planned
             if time_budget(config, orchestration.elapsed(row))["can_ask"]:
                 self.new_turn(row, question, index)
             else:

@@ -12,8 +12,8 @@ from app.core.config import Settings
 from app.core.security import Security
 from app.db.models import Base  # noqa: F401  # Register every mapped table before importing billing models.
 from app.modules.admin.security import PERMISSIONS, ROLE_LABELS, password_hash
-from app.modules.billing.service import PRODUCTS
-from app.schemas.admin import AdminCreate, ProductInput
+from app.modules.billing.catalog import product_inputs
+from app.schemas.admin import AdminCreate
 from app.schemas.growth import InvitationConfigInput
 
 SQL_FILENAME = "init_ai_interview_mysql.sql"
@@ -28,24 +28,13 @@ def sql_string(value):
 
 
 def initial_products():
-    return [
-        ProductInput(
-            code=code,
-            **values,
-            kind="SINGLE" if code == "SINGLE" else "PACK",
-            original_minor=values["amount_minor"],
-            validity_days=30,
-            description="一次性发放分类面试次数；不自动续费、重置或到期回收",
-            reason="首次启动初始化权益套餐",
-        )
-        for code, values in PRODUCTS.items()
-    ]
+    return product_inputs()
 
 
 def initial_invitation():
     return InvitationConfigInput(
         enabled=True,
-        threshold=3,
+        threshold=1,
         inviter_rewards={"TEXT": 1, "VOICE": 0, "VIDEO": 0},
         invitee_rewards={"TEXT": 1, "VOICE": 0, "VIDEO": 0},
         reason="首次启动初始化邀请规则",
@@ -53,6 +42,8 @@ def initial_invitation():
 
 
 def json_credits(credits):
+    if credits is None:
+        return "NULL"
     pairs = ", ".join(f"'{mode}', {count}" for mode, count in credits.model_dump().items())
     return f"JSON_OBJECT({pairs})"
 
@@ -108,7 +99,7 @@ WHERE NOT EXISTS (
     WHERE login_name = @bootstrap_admin_login AND `role` = 'SUPER_ADMIN' AND status = 'ACTIVE'
 );""",
             "SET @bootstrap_products_created = 0;",
-            "-- 2. 四个默认套餐：售价单位为人民币分；同 SKU 已有任何版本时跳过，不重新上架。",
+            "-- 2. 五个默认套餐：售价单位为人民币分；同 SKU 已有任何版本时跳过，不重新上架。",
         ]
     )
     for product in initial_products():
@@ -117,13 +108,14 @@ WHERE NOT EXISTS (
                 f"""INSERT INTO product_skus (
     id, created_at, updated_at, code, version, name, kind, amount_minor,
     original_minor, credits, validity_days, currency, description, status,
-    created_by, published_at, interview_credits
+    created_by, published_at, interview_credits, vip_days, new_user_only, new_user_window_days
 )
 SELECT UUID(), @bootstrap_now, @bootstrap_now, {sql_string(product.code)}, 1,
        {sql_string(product.name)}, {sql_string(product.kind)}, {product.amount_minor},
        {product.original_minor}, {product.credits}, {product.validity_days}, 'CNY',
        {sql_string(product.description)}, 'PUBLISHED', @bootstrap_admin_id,
-       @bootstrap_now, {json_credits(product.interview_credits)}
+       @bootstrap_now, {json_credits(product.interview_credits)}, {product.vip_days},
+       {int(product.new_user_only)}, {product.new_user_window_days}
 WHERE NOT EXISTS (
     SELECT 1 FROM product_skus WHERE code = {sql_string(product.code)}
 );""",

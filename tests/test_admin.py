@@ -404,7 +404,8 @@ def test_refund_failure_does_not_create_pending_requests(client):
         balance = db.scalar(
             select(CreditBalance).where(CreditBalance.user_id == uid, CreditBalance.mode == "TEXT")
         )
-        balance.remaining = 0
+        if balance:
+            balance.remaining = 0
     assert client.post("/api/v1/admin/refunds", headers=finance, json=payload).status_code == 409
     with rt.db.session() as db:
         assert db.scalar(select(RefundRequest.id)) is None

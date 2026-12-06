@@ -84,18 +84,19 @@ SET @bootstrap_admin_id = (
 
 SET @bootstrap_products_created = 0;
 
--- 2. 四个默认套餐：售价单位为人民币分；同 SKU 已有任何版本时跳过，不重新上架。
+-- 2. 五个默认套餐：售价单位为人民币分；同 SKU 已有任何版本时跳过，不重新上架。
 
 INSERT INTO product_skus (
     id, created_at, updated_at, code, version, name, kind, amount_minor,
     original_minor, credits, validity_days, currency, description, status,
-    created_by, published_at, interview_credits
+    created_by, published_at, interview_credits, vip_days, new_user_only, new_user_window_days
 )
 SELECT UUID(), @bootstrap_now, @bootstrap_now, 'SINGLE', 1,
-       '单次文字训练', 'SINGLE', 990,
+       '单次补充包', 'SINGLE', 990,
        990, 1, 30, 'CNY',
-       '一次性发放分类面试次数；不自动续费、重置或到期回收', 'PUBLISHED', @bootstrap_admin_id,
-       @bootstrap_now, JSON_OBJECT('TEXT', 1, 'VOICE', 0, 'VIDEO', 0)
+       '1次通用模拟面试，可任选文字、语音或视频；次数一次性到账、长期有效；不含VIP。', 'PUBLISHED', @bootstrap_admin_id,
+       @bootstrap_now, NULL, 0,
+       0, 7
 WHERE NOT EXISTS (
     SELECT 1 FROM product_skus WHERE code = 'SINGLE'
 );
@@ -105,13 +106,14 @@ SET @bootstrap_products_created = @bootstrap_products_created + ROW_COUNT();
 INSERT INTO product_skus (
     id, created_at, updated_at, code, version, name, kind, amount_minor,
     original_minor, credits, validity_days, currency, description, status,
-    created_by, published_at, interview_credits
+    created_by, published_at, interview_credits, vip_days, new_user_only, new_user_window_days
 )
 SELECT UUID(), @bootstrap_now, @bootstrap_now, 'STARTER', 1,
-       '多模式体验套餐', 'PACK', 3990,
-       3990, 6, 30, 'CNY',
-       '一次性发放分类面试次数；不自动续费、重置或到期回收', 'PUBLISHED', @bootstrap_admin_id,
-       @bootstrap_now, JSON_OBJECT('TEXT', 3, 'VOICE', 2, 'VIDEO', 1)
+       '新手7天启航包', 'PACK', 1990,
+       1990, 3, 7, 'CNY',
+       '仅注册7天内且从未成功支付的用户首单可购，退款不恢复资格。含7天VIP及文字、语音、视频各1次。次数一次性到账、长期有效，不自动续费。', 'PUBLISHED', @bootstrap_admin_id,
+       @bootstrap_now, JSON_OBJECT('TEXT', 1, 'VOICE', 1, 'VIDEO', 1), 7,
+       1, 7
 WHERE NOT EXISTS (
     SELECT 1 FROM product_skus WHERE code = 'STARTER'
 );
@@ -121,13 +123,14 @@ SET @bootstrap_products_created = @bootstrap_products_created + ROW_COUNT();
 INSERT INTO product_skus (
     id, created_at, updated_at, code, version, name, kind, amount_minor,
     original_minor, credits, validity_days, currency, description, status,
-    created_by, published_at, interview_credits
+    created_by, published_at, interview_credits, vip_days, new_user_only, new_user_window_days
 )
 SELECT UUID(), @bootstrap_now, @bootstrap_now, 'PACK_10', 1,
-       '10 次组合训练套餐', 'PACK', 6900,
-       6900, 10, 30, 'CNY',
-       '一次性发放分类面试次数；不自动续费、重置或到期回收', 'PUBLISHED', @bootstrap_admin_id,
-       @bootstrap_now, JSON_OBJECT('TEXT', 5, 'VOICE', 3, 'VIDEO', 2)
+       '30天求职冲刺包', 'MONTH', 5990,
+       5990, 10, 30, 'CNY',
+       '30天VIP全库真题实操，加10次模拟面试（文字4、语音4、视频2）。次数一次性到账、长期有效，不按月补发。可重复购买，不自动续费。', 'PUBLISHED', @bootstrap_admin_id,
+       @bootstrap_now, JSON_OBJECT('TEXT', 4, 'VOICE', 4, 'VIDEO', 2), 30,
+       0, 7
 WHERE NOT EXISTS (
     SELECT 1 FROM product_skus WHERE code = 'PACK_10'
 );
@@ -137,26 +140,44 @@ SET @bootstrap_products_created = @bootstrap_products_created + ROW_COUNT();
 INSERT INTO product_skus (
     id, created_at, updated_at, code, version, name, kind, amount_minor,
     original_minor, credits, validity_days, currency, description, status,
-    created_by, published_at, interview_credits
+    created_by, published_at, interview_credits, vip_days, new_user_only, new_user_window_days
 )
 SELECT UUID(), @bootstrap_now, @bootstrap_now, 'MONTHLY', 1,
-       '20 次组合训练套餐', 'PACK', 9900,
-       9900, 20, 30, 'CNY',
-       '一次性发放分类面试次数；不自动续费、重置或到期回收', 'PUBLISHED', @bootstrap_admin_id,
-       @bootstrap_now, JSON_OBJECT('TEXT', 10, 'VOICE', 6, 'VIDEO', 4)
+       '90天求职进阶包', 'QUARTER', 12900,
+       12900, 20, 90, 'CNY',
+       '90天VIP全库真题实操，加20次模拟面试（文字8、语音8、视频4）。次数一次性到账、长期有效，不按月补发。可重复购买，不自动续费。', 'PUBLISHED', @bootstrap_admin_id,
+       @bootstrap_now, JSON_OBJECT('TEXT', 8, 'VOICE', 8, 'VIDEO', 4), 90,
+       0, 7
 WHERE NOT EXISTS (
     SELECT 1 FROM product_skus WHERE code = 'MONTHLY'
 );
 
 SET @bootstrap_products_created = @bootstrap_products_created + ROW_COUNT();
 
--- 3. 邀请活动：每邀请 3 名有效新用户，邀请人得 1 次文字面试；新人另得 1 次。
+INSERT INTO product_skus (
+    id, created_at, updated_at, code, version, name, kind, amount_minor,
+    original_minor, credits, validity_days, currency, description, status,
+    created_by, published_at, interview_credits, vip_days, new_user_only, new_user_window_days
+)
+SELECT UUID(), @bootstrap_now, @bootstrap_now, 'VIP_MONTHLY', 1,
+       '真题VIP月卡', 'MONTH', 2990,
+       2990, 0, 30, 'CNY',
+       '30天VIP，解锁全部已发布大厂真题、AI追问、复盘与讲解；不含模拟面试次数。不自动续费。', 'PUBLISHED', @bootstrap_admin_id,
+       @bootstrap_now, JSON_OBJECT('TEXT', 0, 'VOICE', 0, 'VIDEO', 0), 30,
+       0, 7
+WHERE NOT EXISTS (
+    SELECT 1 FROM product_skus WHERE code = 'VIP_MONTHLY'
+);
+
+SET @bootstrap_products_created = @bootstrap_products_created + ROW_COUNT();
+
+-- 3. 邀请活动：每邀请 1 名有效新用户，邀请人得 1 次文字面试；新人另得 1 次。
 -- 已有任意配置版本时跳过，避免覆盖现行活动或改变其版本归因。
 INSERT INTO invitation_configs (
     id, created_at, updated_at, version, enabled, threshold,
     inviter_rewards, invitee_rewards, created_by
 )
-SELECT UUID(), @bootstrap_now, @bootstrap_now, 1, TRUE, 3,
+SELECT UUID(), @bootstrap_now, @bootstrap_now, 1, TRUE, 1,
        JSON_OBJECT('TEXT', 1, 'VOICE', 0, 'VIDEO', 0), JSON_OBJECT('TEXT', 1, 'VOICE', 0, 'VIDEO', 0),
        @bootstrap_admin_id
 WHERE NOT EXISTS (SELECT 1 FROM invitation_configs);

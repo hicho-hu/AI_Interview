@@ -1,0 +1,65 @@
+{
+  "release": "20261206-growth-v2",
+  "admin_id": "15b69739-c230-4475-a5a5-e8e7df980912",
+  "created": [
+    {
+      "id": "2965b872-3642-410e-8934-0ad5c7323709",
+      "code": "STARTER",
+      "version": 2,
+      "name": "新手7天启航包",
+      "kind": "PACK",
+      "amount_minor": 1990,
+      "original_minor": 1990,
+      "credits": 3,
+      "interview_credits": {
+        "TEXT": 1,
+        "VIDEO": 1,
+        "VOICE": 1
+      },
+      "vip_days": 7,
+      "new_user_only": true,
+      "new_user_window_days": 7,
+      "validity_days": 7,
+      "currency": "CNY",
+      "description": "仅注册7天内且从未成功支付的用户首单可购，退款不恢复资格。含7天VIP及文字、语音、视频各1次。次数一次性到账、长期有效，不自动续费。",
+      "status": "PUBLISHED",
+      "published_at": "2026-12-06 13:31:43.299799+00:00",
+      "created_at": "2026-12-06 13:31:43.256741+00:00"
+    }
+  ],
+  "retired_ids": [],
+  "invitation_changed": false,
+  "before_invitation": {
+    "id": "8841bc9f-30aa-49c6-91ee-aa63e2e2db76",
+    "version": 3,
+    "enabled": true,
+    "threshold": 1,
+    "inviter_rewards": {
+      "TEXT": 1,
+      "VIDEO": 0,
+      "VOICE": 0
+    },
+    "invitee_rewards": {
+      "TEXT": 1,
+      "VIDEO": 0,
+      "VOICE": 0
+    }
+  },
+  "invitation": {
+    "id": "8841bc9f-30aa-49c6-91ee-aa63e2e2db76",
+    "version": 3,
+    "enabled": true,
+    "threshold": 1,
+    "inviter_rewards": {
+      "TEXT": 1,
+      "VIDEO": 0,
+      "VOICE": 0
+    },
+    "invitee_rewards": {
+      "TEXT": 1,
+      "VIDEO": 0,
+      "VOICE": 0
+    }
+  },
+  "output_dir": "var/run/package-redesign/rollout-20261206-new-user"
+}

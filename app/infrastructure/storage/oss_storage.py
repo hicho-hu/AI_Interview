@@ -108,6 +108,25 @@ class OSSStorage:
             )
         )
 
+    def direct_upload_url(self, asset):
+        require(
+            self.cloud_key(asset.object_key)
+            and "/incoming/" in asset.object_key
+            and asset.status == "PENDING_UPLOAD",
+            "MEDIA_INVALID_STATE",
+            "仅可签发待上传对象的直传地址",
+            409,
+        )
+        return self._run(
+            lambda: self.bucket().sign_url(
+                "PUT",
+                asset.object_key,
+                self.settings.upload_url_seconds,
+                headers={"Content-Type": asset.mime_type},
+                slash_safe=True,
+            )
+        )
+
     def path(self, key):
         require(not self.cloud_key(key), "MEDIA_INVALID_KEY", "OSS 文件不在本地")
         return self.legacy.path(key)

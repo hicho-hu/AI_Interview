@@ -109,6 +109,8 @@ class ProductInput(Reason):
     credits: Optional[int] = Field(None, ge=0, le=10000)
     interview_credits: Optional[ModeCredits] = None
     vip_days: int = Field(0, ge=0, le=3650)
+    new_user_only: bool = False
+    new_user_window_days: int = Field(7, ge=1, le=365)
     validity_days: int = Field(ge=1, le=3650)
     description: str = Field("", max_length=500)
 
