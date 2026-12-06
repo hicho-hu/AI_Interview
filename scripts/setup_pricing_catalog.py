@@ -14,7 +14,7 @@ from app.modules.question_catalog_repair import sql_values, statement_sql
 from app.runtime import Runtime
 
 
-def apply(runtime, output_dir, admin_id=None):
+def apply(runtime, output_dir, admin_id=None, publish_new_user_offers=True):
     folder = Path(output_dir)
     folder.mkdir(parents=True, exist_ok=True)
     products = Base.metadata.tables["product_skus"]
@@ -22,7 +22,7 @@ def apply(runtime, output_dir, admin_id=None):
     with runtime.db.session() as db:
         before = [dict(row) for row in db.execute(select(products)).mappings()]
         before_invitations = [dict(row) for row in db.execute(select(invitations)).mappings()]
-        result = rollout_catalog(runtime, db, admin_id)
+        result = rollout_catalog(runtime, db, admin_id, publish_new_user_offers)
         after = [dict(row) for row in db.execute(select(products)).mappings()]
         after_invitations = [dict(row) for row in db.execute(select(invitations)).mappings()]
         header = "-- 本地已执行的套餐配置快照；按本地商品及管理员ID匹配。主网请运行发布脚本，不直接重放此文件。\nSET NAMES utf8mb4;\nSTART TRANSACTION;\n"
@@ -110,6 +110,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--admin-id")
+    parser.add_argument(
+        "--defer-new-user", action="store_true", help="主网未部署限购校验时，仅同步新手礼包草稿"
+    )
     parser.add_argument("--output-dir", type=Path)
     args = parser.parse_args()
     if not args.apply:
@@ -124,7 +127,14 @@ def main():
     rt = Runtime()
     try:
         folder = args.output_dir or Path("var/run/package-redesign") / utcnow().strftime("%Y%m%dT%H%M%SZ")
-        print(json.dumps(apply(rt, folder, args.admin_id), ensure_ascii=False, default=str, indent=2))
+        print(
+            json.dumps(
+                apply(rt, folder, args.admin_id, not args.defer_new_user),
+                ensure_ascii=False,
+                default=str,
+                indent=2,
+            )
+        )
     finally:
         rt.db.engine.dispose()
 

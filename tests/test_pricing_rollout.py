@@ -128,6 +128,25 @@ def test_rollout_is_versioned_idempotent_and_preserves_existing_purchases(client
     assert paid["amount_minor"] == 190 and paid["interview_credits"] == old_payload["interview_credits"]
 
 
+def test_unready_cloud_defers_newcomer_offer_then_publishes_the_same_reviewed_draft(client):
+    admin_login(client)
+    rt = client.app.state.runtime
+    with rt.db.session() as db:
+        first = rollout_catalog(rt, db, publish_new_user_offers=False)
+        assert {p["code"] for p in first["created"]} == {"SINGLE", "PACK_10", "MONTHLY", "VIP_MONTHLY"}
+        assert len(first["deferred"]) == 1
+        draft = first["deferred"][0]
+        assert draft["code"] == "STARTER" and draft["status"] == "DRAFT" and draft["new_user_only"]
+        again = rollout_catalog(rt, db, publish_new_user_offers=False)
+        assert not again["created"] and again["deferred"][0]["id"] == draft["id"]
+        assert db.scalar(select(func.count()).select_from(Product)) == 5
+    with rt.db.session() as db:
+        enabled = rollout_catalog(rt, db, publish_new_user_offers=True)
+        assert len(enabled["created"]) == 1 and enabled["created"][0]["id"] == draft["id"]
+        assert not enabled["deferred"]
+        assert db.scalar(select(func.count()).select_from(Product)) == 5
+
+
 @pytest.mark.parametrize("mode", ["TEXT", "VOICE", "VIDEO"])
 def test_universal_topup_can_be_used_in_any_mode_once(client, mode):
     headers, uid = login(client)
