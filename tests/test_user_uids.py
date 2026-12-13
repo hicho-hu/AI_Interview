@@ -13,7 +13,6 @@ from app.db.user_repository import numeric_uid
 from scripts.export_schema_sql import render_user_uids_sql
 from tests.conftest import data, interview, job, login
 from tests.test_admin import admin_login
-from tests.test_email_accounts import PASSWORD, register_email
 
 ROOT = Path(__file__).parents[1]
 PREVIOUS = "e913c5ab7d20"
@@ -28,17 +27,11 @@ def test_uid_registration_repeat_login_and_ownership(client):
     assert data(client.get("/api/v1/users/me", headers=repeated))["uid"] == first["uid"]
     other, _ = login(client, "other-user")
     assert data(client.get("/api/v1/users/me", headers=other))["uid"] == "10000001"
-    email_headers, registration, body = register_email(client)
-    assert registration["user"]["uid"] == "10000002"
-    assert client.post("/api/v1/auth/email-register", json=body).status_code == 409
-    signed = data(
-        client.post(
-            "/api/v1/auth/email-login",
-            json={"email": body["email"], "password": PASSWORD},
-        )
-    )
-    assert signed["user"]["uid"] == registration["user"]["uid"]
-    assert data(client.get("/api/v1/users/me", headers=email_headers))["uid"] == "10000002"
+    third_headers, third_id = login(client, "third-user")
+    third = data(client.get("/api/v1/users/me", headers=third_headers))
+    assert third["uid"] == "10000002" and third["id"] == third_id
+    repeated_third, _ = login(client, "third-user")
+    assert data(client.get("/api/v1/users/me", headers=repeated_third))["uid"] == third["uid"]
     next_headers, _ = login(client, "next-user")
     assert data(client.get("/api/v1/users/me", headers=next_headers))["uid"] == "10000003"
     own_job = job(client, headers)

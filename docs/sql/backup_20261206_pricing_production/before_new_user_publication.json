@@ -1,0 +1,151 @@
+{
+  "products": [
+    {
+      "id": "3ff79b37-8514-4d1e-89ca-9239ce3d5e32",
+      "created_at": "2026-12-06 14:01:56.271607+00:00",
+      "updated_at": "2026-12-06 14:01:56.271621+00:00",
+      "code": "STARTER",
+      "version": 1,
+      "name": "新手7天启航包",
+      "kind": "PACK",
+      "amount_minor": 1990,
+      "original_minor": 1990,
+      "credits": 3,
+      "validity_days": 7,
+      "currency": "CNY",
+      "description": "仅注册7天内且从未成功支付的用户首单可购，退款不恢复资格。含7天VIP及文字、语音、视频各1次。次数一次性到账、长期有效，不自动续费。",
+      "status": "DRAFT",
+      "created_by": "3dc33394-2235-4ffb-888b-47e81fba7971",
+      "published_at": null,
+      "interview_credits": {
+        "TEXT": 1,
+        "VIDEO": 1,
+        "VOICE": 1
+      },
+      "vip_days": 7,
+      "new_user_only": true,
+      "new_user_window_days": 7
+    },
+    {
+      "id": "57a72204-20d4-4cf5-8db4-ee3d5409d8dc",
+      "created_at": "2026-12-06 14:01:56.155169+00:00",
+      "updated_at": "2026-12-06 14:01:56.240691+00:00",
+      "code": "SINGLE",
+      "version": 1,
+      "name": "单次补充包",
+      "kind": "SINGLE",
+      "amount_minor": 990,
+      "original_minor": 990,
+      "credits": 1,
+      "validity_days": 30,
+      "currency": "CNY",
+      "description": "1次通用模拟面试，可任选文字、语音或视频；次数一次性到账、长期有效；不含VIP。",
+      "status": "PUBLISHED",
+      "created_by": "3dc33394-2235-4ffb-888b-47e81fba7971",
+      "published_at": "2026-12-06 14:01:56.221375+00:00",
+      "interview_credits": null,
+      "vip_days": 0,
+      "new_user_only": false,
+      "new_user_window_days": 7
+    },
+    {
+      "id": "85e8e64f-49bb-4188-a55a-5bdc26926363",
+      "created_at": "2026-12-06 14:01:56.409259+00:00",
+      "updated_at": "2026-12-06 14:01:56.477077+00:00",
+      "code": "MONTHLY",
+      "version": 1,
+      "name": "90天求职进阶包",
+      "kind": "QUARTER",
+      "amount_minor": 12900,
+      "original_minor": 12900,
+      "credits": 20,
+      "validity_days": 90,
+      "currency": "CNY",
+      "description": "90天VIP全库真题实操，加20次模拟面试（文字8、语音8、视频4）。次数一次性到账、长期有效，不按月补发。可重复购买，不自动续费。",
+      "status": "PUBLISHED",
+      "created_by": "3dc33394-2235-4ffb-888b-47e81fba7971",
+      "published_at": "2026-12-06 14:01:56.463971+00:00",
+      "interview_credits": {
+        "TEXT": 8,
+        "VIDEO": 4,
+        "VOICE": 8
+      },
+      "vip_days": 90,
+      "new_user_only": false,
+      "new_user_window_days": 7
+    },
+    {
+      "id": "b41b0626-e69a-43c6-a4c3-0cbff4830c51",
+      "created_at": "2026-12-06 14:01:56.311383+00:00",
+      "updated_at": "2026-12-06 14:01:56.377582+00:00",
+      "code": "PACK_10",
+      "version": 1,
+      "name": "30天求职冲刺包",
+      "kind": "MONTH",
+      "amount_minor": 5990,
+      "original_minor": 5990,
+      "credits": 10,
+      "validity_days": 30,
+      "currency": "CNY",
+      "description": "30天VIP全库真题实操，加10次模拟面试（文字4、语音4、视频2）。次数一次性到账、长期有效，不按月补发。可重复购买，不自动续费。",
+      "status": "PUBLISHED",
+      "created_by": "3dc33394-2235-4ffb-888b-47e81fba7971",
+      "published_at": "2026-12-06 14:01:56.364365+00:00",
+      "interview_credits": {
+        "TEXT": 4,
+        "VIDEO": 2,
+        "VOICE": 4
+      },
+      "vip_days": 30,
+      "new_user_only": false,
+      "new_user_window_days": 7
+    },
+    {
+      "id": "fea38c27-6ab8-4a33-bf24-ffffc4eb9b6d",
+      "created_at": "2026-12-06 14:01:56.501990+00:00",
+      "updated_at": "2026-12-06 14:01:56.573556+00:00",
+      "code": "VIP_MONTHLY",
+      "version": 1,
+      "name": "真题VIP月卡",
+      "kind": "MONTH",
+      "amount_minor": 2990,
+      "original_minor": 2990,
+      "credits": 0,
+      "validity_days": 30,
+      "currency": "CNY",
+      "description": "30天VIP，解锁全部已发布大厂真题、AI追问、复盘与讲解；不含模拟面试次数。不自动续费。",
+      "status": "PUBLISHED",
+      "created_by": "3dc33394-2235-4ffb-888b-47e81fba7971",
+      "published_at": "2026-12-06 14:01:56.560574+00:00",
+      "interview_credits": {
+        "TEXT": 0,
+        "VIDEO": 0,
+        "VOICE": 0
+      },
+      "vip_days": 30,
+      "new_user_only": false,
+      "new_user_window_days": 7
+    }
+  ],
+  "invitations": [
+    {
+      "id": "52bc34ad-4eab-4742-b2c1-3083ff725fec",
+      "created_at": "2026-12-06 14:01:56.625764+00:00",
+      "updated_at": "2026-12-06 14:01:56.625772+00:00",
+      "version": 1,
+      "enabled": true,
+      "threshold": 1,
+      "inviter_rewards": {
+        "TEXT": 1,
+        "VIDEO": 0,
+        "VOICE": 0
+      },
+      "invitee_rewards": {
+        "TEXT": 1,
+        "VIDEO": 0,
+        "VOICE": 0
+      },
+      "created_by": "3dc33394-2235-4ffb-888b-47e81fba7971"
+    }
+  ]
+}

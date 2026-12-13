@@ -15,6 +15,8 @@
 -- OPERATIONS（运营管理员）
 --   └─ ai:read
 --   └─ dashboard:read
+--   └─ feedback:read
+--   └─ feedback:write
 --   └─ growth:read
 --   └─ growth:write
 --   └─ interview:read
@@ -24,10 +26,14 @@
 --   └─ quality:read
 --   └─ question:read
 --   └─ question:write
+--   └─ sms:read
+--   └─ sms:write
 --   └─ user:read
 -- SUPPORT（客服人员）
 --   └─ dashboard:read
 --   └─ entitlement:grant
+--   └─ feedback:read
+--   └─ feedback:write
 --   └─ interview:read
 --   └─ report:retry
 --   └─ user:read
@@ -51,6 +57,8 @@
 --   └─ reconciliation:write
 -- AUDITOR（审计安全）
 --   └─ audit:read
+--   └─ feedback:read
+--   └─ sms:read
 --   └─ system:read
 
 SET NAMES utf8mb4;
@@ -84,7 +92,7 @@ SET @bootstrap_admin_id = (
 
 SET @bootstrap_products_created = 0;
 
--- 2. 五个默认套餐：售价单位为人民币分；同 SKU 已有任何版本时跳过，不重新上架。
+-- 2. 6个默认套餐：售价单位为人民币分；同 SKU 已有任何版本时跳过，不重新上架。
 
 INSERT INTO product_skus (
     id, created_at, updated_at, code, version, name, kind, amount_minor,
@@ -99,6 +107,23 @@ SELECT UUID(), @bootstrap_now, @bootstrap_now, 'SINGLE', 1,
        0, 7
 WHERE NOT EXISTS (
     SELECT 1 FROM product_skus WHERE code = 'SINGLE'
+);
+
+SET @bootstrap_products_created = @bootstrap_products_created + ROW_COUNT();
+
+INSERT INTO product_skus (
+    id, created_at, updated_at, code, version, name, kind, amount_minor,
+    original_minor, credits, validity_days, currency, description, status,
+    created_by, published_at, interview_credits, vip_days, new_user_only, new_user_window_days
+)
+SELECT UUID(), @bootstrap_now, @bootstrap_now, 'STARTER_TRIAL', 1,
+       '新手体验包', 'PACK', 990,
+       990, 3, 1, 'CNY',
+       '仅注册7天内且从未成功支付的用户首单可购，与其他新手套餐共享首购资格，退款不恢复资格。含1天VIP及文字、语音、视频各1次。次数一次性到账、长期有效，不自动续费。', 'PUBLISHED', @bootstrap_admin_id,
+       @bootstrap_now, JSON_OBJECT('TEXT', 1, 'VOICE', 1, 'VIDEO', 1), 1,
+       1, 7
+WHERE NOT EXISTS (
+    SELECT 1 FROM product_skus WHERE code = 'STARTER_TRIAL'
 );
 
 SET @bootstrap_products_created = @bootstrap_products_created + ROW_COUNT();

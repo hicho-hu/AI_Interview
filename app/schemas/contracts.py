@@ -1,6 +1,6 @@
 from typing import Annotated, Any, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
@@ -104,15 +104,28 @@ class OrderInput(DTO):
     product_code: Text = Field(pattern=r"^[A-Z][A-Z0-9_]{1,39}$")
 
 
+FeedbackCategory = Literal["FUNCTION", "ACCOUNT", "CONTENT", "REPORT", "BILLING", "PRIVACY", "SUGGESTION", "OTHER"]
+
+
 class FeedbackInput(DTO):
     interview_id: Optional[str] = None
-    category: Literal["CONTENT", "REPORT", "PRIVACY", "OTHER"] = "OTHER"
+    category: FeedbackCategory = "OTHER"
+    page_path: Optional[str] = Field(None, max_length=300)
+
+    @field_validator("page_path")
+    @classmethod
+    def safe_page(cls, value):
+        if value is not None and (not value.startswith("/") or value.startswith("//")
+                                  or any(x in value for x in ("?", "#", ":", "\\"))
+                                  or any(c.isspace() for c in value)):
+            raise ValueError("页面路径只能包含站内相对路径，不得含查询参数或片段")
+        return value
     content: Text = Field(max_length=3000)
 
 
 class FeedbackReply(DTO):
-    status: Literal["IN_REVIEW", "RESOLVED", "REJECTED"]
-    reply: Text = Field(max_length=3000)
+    status: Literal["OPEN", "IN_REVIEW", "RESOLVED", "REJECTED"]
+    reply: Optional[str] = Field(None, max_length=3000)
 
 
 class JobStructure(DTO):

@@ -1,58 +1,9 @@
 import re
-from typing import Literal, Optional
+from typing import Optional
 
 from pydantic import Field, field_validator, model_validator
 
 from app.schemas.contracts import DTO
-
-
-class EmailInput(DTO):
-    email: str = Field(min_length=3, max_length=254)
-
-    @field_validator("email")
-    @classmethod
-    def email_address(cls, value):
-        value = value.strip().lower()
-        if not re.fullmatch(
-            r"[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\.[a-z]{2,63}", value
-        ):
-            raise ValueError("请输入有效邮箱地址")
-        return value
-
-
-class EmailCodeInput(EmailInput):
-    purpose: Literal["REGISTER", "RESET_PASSWORD"] = "REGISTER"
-
-
-class EmailProof(EmailInput):
-    challenge_id: str = Field(min_length=1, max_length=36)
-    code: str = Field(pattern=r"^\d{6}$")
-
-
-class EmailRegister(EmailProof):
-    password: str = Field(min_length=10, max_length=128)
-    nickname: str = Field("面试练习者", min_length=1, max_length=80)
-    invite_code: Optional[str] = Field(None, max_length=24)
-    promotion_code: Optional[str] = Field(None, max_length=24)
-    agreed: Literal[True]
-
-
-class EmailLogin(EmailInput):
-    password: str = Field(min_length=1, max_length=128)
-
-
-class PasswordReset(EmailProof):
-    new_password: str = Field(min_length=10, max_length=128)
-
-
-class EmailBinding(EmailProof):
-    current_password: Optional[str] = Field(None, max_length=128)
-    new_password: Optional[str] = Field(None, min_length=10, max_length=128)
-
-
-class PasswordChange(DTO):
-    current_password: str = Field(min_length=1, max_length=128)
-    new_password: str = Field(min_length=10, max_length=128)
 
 
 class AvatarInput(DTO):

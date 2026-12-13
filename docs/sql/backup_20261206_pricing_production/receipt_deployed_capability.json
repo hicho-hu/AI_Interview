@@ -1,0 +1,13 @@
+{
+  "base_url": "https://121.41.206.87",
+  "new_user_policy_schema_present": true,
+  "probes": [
+    {
+      "path": "/openapi.json",
+      "status": 200,
+      "has_product_schema": true
+    }
+  ],
+  "openapi_path": "/openapi.json",
+  "openapi_sha256": "fe4c270e60870a4d9a62b114ed788cf7506e5e03cd199586c788f6676cb6c7e9"
+}

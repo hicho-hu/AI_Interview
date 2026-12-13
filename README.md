@@ -61,13 +61,13 @@ mysql --default-character-set=utf8mb4 -h 127.0.0.1 -P 3306 -u root AI_Interview 
 
 ## 首次启动基础数据
 
-建表后运行 `.venv/bin/python -m scripts.export_initial_data_sql`，生成可导入的 `var/bootstrap/init_ai_interview_mysql.sql` 和仅本地保存的管理员凭证。初始化包含超级管理员、5 个默认权益套餐、邀请奖励配置及审计，重复导入保留已有配置。角色权限由代码内置，无需额外角色表。生成、RDS 导入及 MFA 说明见 [首次启动基础数据](docs/initial-data.md)，共享模板为 [init_ai_interview_mysql.sql](docs/sql/init_ai_interview_mysql.sql)。
+建表后运行 `.venv/bin/python -m scripts.export_initial_data_sql`，生成可导入的 `var/bootstrap/init_ai_interview_mysql.sql` 和仅本地保存的管理员凭证。初始化包含超级管理员、6 个默认权益套餐、邀请奖励配置及审计，重复导入保留已有配置。角色权限由代码内置，无需额外角色表。生成、RDS 导入及 MFA 说明见 [首次启动基础数据](docs/initial-data.md)，共享模板为 [init_ai_interview_mysql.sql](docs/sql/init_ai_interview_mysql.sql)。
 
 ## 已实现的功能
 
 |业务域|能力|
 |---|---|
-|用户|邮箱验证码注册、邮箱密码登录、改密与邮箱换绑、头像昵称、JWT 会话撤销、版本化授权与撤销、个人数据查询/异步删除|
+|用户|手机号验证码注册/登录、密码登录、验证绑号/双号换绑/重置密码、头像昵称、JWT 会话撤销、版本化授权与撤销、个人数据查询/异步删除|
 |岗位/简历|JD 录入/结构化、级别、岗位管理；PDF/DOCX 私有上传/文字提取/结构化，计划结合简历事实|
 |面试|TEXT/VOICE/VIDEO；15/30/45 分钟、难度/语言/题数/类型；计划、首题、暂停/恢复/取消、超时/题数结束|
 |动态问答|独立引擎；FOLLOW_UP/NEXT_QUESTION/CLARIFY/FINISH；追问/澄清上限、能力覆盖、最近轮次摘要|
@@ -128,10 +128,14 @@ OCR、实时音视频/数字人、报告 PDF 导出、成长曲线是原文档�
 
 分类面试权益的套餐配置、类型余额、历史通用次数兼容和迁移说明见 [分类面试权益](docs/typed-entitlements.md)。
 
-邮箱注册、邀请奖励与分佣推广已接入，配置和接口见 [邮箱账号与推广](docs/accounts-growth.md)。当前 Web 使用邮箱注册/密码登录；手机号与网页第三方登录暂缓。`MAIL_MODE=preview` 在所有环境返回测试验证码；不使用邮件时设置 `disabled`，真实发信时再配置 SMTP。开发初期上线方式见 [生产功能与任务执行](docs/early-production.md)。
+邮箱登录、注册、绑定与找回密码入口已移除；Web 提供手机号注册/登录、体验账号和文字面试演示，小程序沿用微信登录。账号资料、邀请和分佣的现有范围见 [账号资料与推广](docs/accounts-growth.md)。已有账号数据和有效会话保留，相关历史邮件配置不会恢复已移除的接口。
 
-生产临时测试注册可设置 `MAIL_MODE=disabled` 和 `REGISTRATION_EMAIL_MOCK_ENABLED=true`：页面展示本次随机验证码，正常创建真实账号，未验证邮箱归属。仅注册邮件受此开关影响；找回密码和换绑邮箱不会返回模拟验证码。Docker Compose 已透传该开关，修改环境配置后需重新创建 API 容器。恢复真实注册时关闭该开关并配置 SMTP，详见上述文档。
+阿里云短信验证码及五类已审核模板已接入，管台「平台管理 → 短信服务」支持同步模板、分用途配置、启停、版本及脱敏记录。使用独立短信凭证，服务器先迁移再同步启用，运营商实名报备完成后方可送达；部署和排查方法见 [短信接入](docs/sms.md)。
 
 ## 阿里云 OSS
 
 支持 `STORAGE_BACKEND=oss`，通过服务端 STS 按当前用户的单个待上传资产授权；Web 大文件分片上传，后端校验并复制到不可由上传凭证覆盖的 accepted 路径。角色策略、CORS、回放和切换步骤见 [OSS 接入](docs/oss-storage.md)。切换前可在保持本地存储时运行 `python -B scripts/check_oss.py --write-probe`，或在管理后台“系统管理 → 文件存储”检查连接。
+
+问题反馈支持右侧常驻浮窗、匿名提交与真实UID关联；管台提供分类筛选和三种处理状态。部署与增量SQL见 [问题反馈中心](docs/feedback-center.md)。
+
+2026-12-13 本次主网上线的配置增量、按版本执行的SQL、短信初始化和9.9元新手体验包上架步骤，见 [发布说明](docs/releases/20261213/README.md)；可下载 [完整发布资料包](docs/releases/ai-interview-mainnet-20261213.zip)。

@@ -66,6 +66,16 @@ class Settings(BaseSettings):
     smtp_from: str = ""
     smtp_use_ssl: bool = False
     smtp_starttls: bool = True
+    # 短信使用独立 RAM 凭证，避免覆盖 OSS 已有密钥；签名/模板就绪后才开启真实发送。
+    sms_mode: Literal["disabled", "aliyun", "managed"] = "managed"
+    sms_aliyun_access_key_id: str = Field("", repr=False)
+    sms_aliyun_access_key_secret: str = Field("", repr=False)
+    sms_sign_name: str = Field("", max_length=50)
+    sms_template_code: str = Field("", pattern=r"^(?:SMS_[A-Za-z0-9]+)?$")
+    sms_code_variable: str = Field("code", pattern=r"^[A-Za-z][A-Za-z0-9_]{0,31}$")
+    sms_template_params: dict[str, str] = Field(default_factory=dict)
+    sms_timeout_seconds: float = Field(8, ge=1, le=30)
+    sms_daily_limit: int = Field(1000, ge=1, le=1000000)
     # 邀请和推广链接的前端根地址；留空时生成同源相对链接。
     web_base_url: str = "http://127.0.0.1:5173"
     wechat_app_id: str = ""
@@ -150,4 +160,13 @@ class Settings(BaseSettings):
             self.smtp_host and self.smtp_from and (self.smtp_use_ssl or self.smtp_starttls)
         ):
             raise ValueError("启用 SMTP 时必须配置 SMTP_HOST、SMTP_FROM，并开启 SSL 或 STARTTLS")
+        if self.sms_mode == "aliyun" and not (
+            self.sms_aliyun_access_key_id.strip()
+            and self.sms_aliyun_access_key_secret.strip()
+            and self.sms_sign_name.strip()
+            and self.sms_template_code
+        ):
+            raise ValueError("启用阿里云短信须配置短信专用密钥、审核通过的短信签名和验证码模板 Code")
+        if self.sms_code_variable in self.sms_template_params:
+            raise ValueError("SMS_TEMPLATE_PARAMS 不能覆盖验证码变量")
         return self

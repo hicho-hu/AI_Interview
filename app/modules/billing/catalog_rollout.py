@@ -57,7 +57,7 @@ def rollout_catalog(runtime, db, admin_id=None, publish_new_user_offers=True):
         threshold=1,
         inviter_rewards={"TEXT": 1},
         invitee_rewards={"TEXT": 1},
-        reason=f"{CATALOG_RELEASE} 每邀请1名验证邮箱注册的新人，双方各得1次文字面试",
+        reason=f"{CATALOG_RELEASE} 每邀请1名完成账号验证注册的新人，双方各得1次文字面试",
     )
     desired = invitation.model_dump(exclude={"reason"})
     invitation_changed = before_invitation.get("id") is None or any(

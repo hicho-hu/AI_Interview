@@ -99,7 +99,7 @@ WHERE NOT EXISTS (
     WHERE login_name = @bootstrap_admin_login AND `role` = 'SUPER_ADMIN' AND status = 'ACTIVE'
 );""",
             "SET @bootstrap_products_created = 0;",
-            "-- 2. 五个默认套餐：售价单位为人民币分；同 SKU 已有任何版本时跳过，不重新上架。",
+            f"-- 2. {len(initial_products())}个默认套餐：售价单位为人民币分；同 SKU 已有任何版本时跳过，不重新上架。",
         ]
     )
     for product in initial_products():

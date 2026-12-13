@@ -122,16 +122,15 @@ class IdentityService(Service):
             "id": user.id,
             "uid": str(user.uid),
             "storage_owner_key": storage_owner_key(self.db, user.id),
-            "email": self.rt.security.decrypt(account.email_encrypted)
-            if account and account.email_encrypted
-            else None,
-            "has_password": bool(account and account.password_hash),
             "avatar_url": avatar_url,
             "system_avatar_key": account.system_avatar_key if account else None,
             "contact_phone": self.rt.security.decrypt(account.phone_encrypted)
             if account and account.phone_encrypted
             else None,
-            "phone_verified": False,
+            "phone_verified": bool(account and account.login_phone_hash and account.phone_verified_at),
+            "login_phone": self.rt.security.decrypt(account.login_phone_encrypted)
+            if account and account.login_phone_encrypted else None,
+            "has_phone_password": bool(account and account.login_phone_hash and account.password_hash),
             "nickname": user.nickname,
             "status": user.status,
             **credit_balances(self.db, user),

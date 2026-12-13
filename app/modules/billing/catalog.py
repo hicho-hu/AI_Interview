@@ -2,7 +2,7 @@
 
 from copy import deepcopy
 
-CATALOG_RELEASE = "20261206-growth-v2"
+CATALOG_RELEASE = "20261213-starter-trial-v1"
 DEFAULT_PRODUCTS = {
     "SINGLE": {
         "name": "单次补充包",
@@ -15,6 +15,20 @@ DEFAULT_PRODUCTS = {
         "validity_days": 30,
         "currency": "CNY",
         "description": "1次通用模拟面试，可任选文字、语音或视频；次数一次性到账、长期有效；不含VIP。",
+    },
+    "STARTER_TRIAL": {
+        "name": "新手体验包",
+        "kind": "PACK",
+        "amount_minor": 990,
+        "original_minor": 990,
+        "credits": 3,
+        "interview_credits": {"TEXT": 1, "VOICE": 1, "VIDEO": 1},
+        "vip_days": 1,
+        "validity_days": 1,
+        "currency": "CNY",
+        "new_user_only": True,
+        "new_user_window_days": 7,
+        "description": "仅注册7天内且从未成功支付的用户首单可购，与其他新手套餐共享首购资格，退款不恢复资格。含1天VIP及文字、语音、视频各1次。次数一次性到账、长期有效，不自动续费。",
     },
     "STARTER": {
         "name": "新手7天启航包",

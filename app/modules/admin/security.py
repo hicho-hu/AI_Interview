@@ -13,6 +13,8 @@ PERMISSIONS = {
     "SUPER_ADMIN": {"*"},
     "OPERATIONS": {
         "dashboard:read",
+        "feedback:read",
+        "feedback:write",
         "user:read",
         "interview:read",
         "quality:read",
@@ -24,9 +26,13 @@ PERMISSIONS = {
         "ai:read",
         "question:read",
         "question:write",
+        "sms:read",
+        "sms:write",
     },
     "SUPPORT": {
         "dashboard:read",
+        "feedback:read",
+        "feedback:write",
         "user:read",
         "user:update",
         "interview:read",
@@ -52,7 +58,7 @@ PERMISSIONS = {
         "payment:write",
         "reconciliation:write",
     },
-    "AUDITOR": {"system:read", "audit:read"},
+    "AUDITOR": {"system:read", "audit:read", "sms:read", "feedback:read"},
 }
 ROLE_LABELS = {
     "SUPER_ADMIN": "超级管理员",

@@ -1,0 +1,57 @@
+{
+  "base_url": "https://121.41.206.87",
+  "checked_at": "2026-12-06T14:26:30.493486+00:00",
+  "checks": [
+    {
+      "action": "admin_login",
+      "status": 200
+    },
+    {
+      "action": "products",
+      "status": 200
+    },
+    {
+      "action": "admin_logout",
+      "status": 200
+    }
+  ],
+  "verified": true,
+  "published": [
+    {
+      "code": "VIP_MONTHLY",
+      "name": "真题VIP月卡",
+      "amount_minor": 2990,
+      "credits": 0,
+      "vip_days": 30
+    },
+    {
+      "code": "MONTHLY",
+      "name": "90天求职进阶包",
+      "amount_minor": 12900,
+      "credits": 20,
+      "vip_days": 90
+    },
+    {
+      "code": "PACK_10",
+      "name": "30天求职冲刺包",
+      "amount_minor": 5990,
+      "credits": 10,
+      "vip_days": 30
+    },
+    {
+      "code": "STARTER",
+      "name": "新手7天启航包",
+      "amount_minor": 1990,
+      "credits": 3,
+      "vip_days": 7
+    },
+    {
+      "code": "SINGLE",
+      "name": "单次补充包",
+      "amount_minor": 990,
+      "credits": 1,
+      "vip_days": 0
+    }
+  ],
+  "new_user_offer_status": "PUBLISHED"
+}

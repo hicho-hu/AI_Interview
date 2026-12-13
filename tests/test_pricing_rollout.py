@@ -8,12 +8,13 @@ from tests.conftest import data, interview, login
 from tests.test_admin import admin_login
 
 
-def test_default_catalog_has_five_coherent_plans_with_explicit_vip_and_lifetime_credits(client):
+def test_default_catalog_has_six_coherent_plans_with_explicit_vip_and_lifetime_credits(client):
     headers, _ = login(client)
     items = {r["code"]: r for r in data(client.get("/api/v1/billing/products", headers=headers))["items"]}
-    assert set(items) == {"SINGLE", "STARTER", "PACK_10", "MONTHLY", "VIP_MONTHLY"}
+    assert set(items) == {"SINGLE", "STARTER_TRIAL", "STARTER", "PACK_10", "MONTHLY", "VIP_MONTHLY"}
     assert (items["SINGLE"]["amount_minor"], items["SINGLE"]["interview_credits"]) == (990, None)
     for code, amount, days, credits in (
+        ("STARTER_TRIAL", 990, 1, {"TEXT": 1, "VOICE": 1, "VIDEO": 1}),
         ("STARTER", 1990, 7, {"TEXT": 1, "VOICE": 1, "VIDEO": 1}),
         ("PACK_10", 5990, 30, {"TEXT": 4, "VOICE": 4, "VIDEO": 2}),
         ("MONTHLY", 12900, 90, {"TEXT": 8, "VOICE": 8, "VIDEO": 4}),
@@ -104,7 +105,7 @@ def test_rollout_is_versioned_idempotent_and_preserves_existing_purchases(client
     rt = client.app.state.runtime
     with rt.db.session() as db:
         first = rollout_catalog(rt, db)
-        assert len(first["created"]) == 5 and first["retired_ids"] == [draft["id"]]
+        assert len(first["created"]) == 6 and first["retired_ids"] == [draft["id"]]
         assert db.get(Product, draft["id"]).status == "RETIRED"
         assert db.get(User, uid).credits == 3
         assert db.get(Order, old_order["id"]).amount_minor == 190
@@ -134,17 +135,18 @@ def test_unready_cloud_defers_newcomer_offer_then_publishes_the_same_reviewed_dr
     with rt.db.session() as db:
         first = rollout_catalog(rt, db, publish_new_user_offers=False)
         assert {p["code"] for p in first["created"]} == {"SINGLE", "PACK_10", "MONTHLY", "VIP_MONTHLY"}
-        assert len(first["deferred"]) == 1
-        draft = first["deferred"][0]
-        assert draft["code"] == "STARTER" and draft["status"] == "DRAFT" and draft["new_user_only"]
+        assert len(first["deferred"]) == 2
+        drafts = {r["code"]: r for r in first["deferred"]}
+        assert set(drafts) == {"STARTER_TRIAL", "STARTER"}
+        assert all(r["status"] == "DRAFT" and r["new_user_only"] for r in drafts.values())
         again = rollout_catalog(rt, db, publish_new_user_offers=False)
-        assert not again["created"] and again["deferred"][0]["id"] == draft["id"]
-        assert db.scalar(select(func.count()).select_from(Product)) == 5
+        assert not again["created"] and {r["id"] for r in again["deferred"]} == {r["id"] for r in drafts.values()}
+        assert db.scalar(select(func.count()).select_from(Product)) == 6
     with rt.db.session() as db:
         enabled = rollout_catalog(rt, db, publish_new_user_offers=True)
-        assert len(enabled["created"]) == 1 and enabled["created"][0]["id"] == draft["id"]
+        assert len(enabled["created"]) == 2 and {r["id"] for r in enabled["created"]} == {r["id"] for r in drafts.values()}
         assert not enabled["deferred"]
-        assert db.scalar(select(func.count()).select_from(Product)) == 5
+        assert db.scalar(select(func.count()).select_from(Product)) == 6
 
 
 @pytest.mark.parametrize("mode", ["TEXT", "VOICE", "VIDEO"])

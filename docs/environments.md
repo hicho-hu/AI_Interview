@@ -10,6 +10,7 @@
 | 文件存储 | 当前 OSS 私有 Bucket | 当前 OSS 私有 Bucket |
 | AI | 当前 Qwen 配置 | 当前 Qwen 配置 |
 | 邮件 | 可选择 preview / disabled / smtp | 同样可选择 preview / disabled / smtp |
+| 短信 | 独立短信凭证；managed 模式，管台同步模板后启用 | 相同参数，需同步到服务器环境配置 |
 | 地址和 CORS | 本地前端、后台及 API | 地址可选，允许 HTTP/HTTPS；跨域时填写 CORS |
 | FFmpeg/FFprobe | 当前本机工具路径 | 使用部署服务器 PATH 中的工具 |
 
@@ -34,15 +35,15 @@ cp .env.dev .env
 - `SECRET_KEY`：原配置存在可用于生产的有效值时沿用，否则留空待填。
 - `ENCRYPTION_KEY`：合法的 Fernet 密钥；用于加密业务字段和管理员 MFA。
 
-`PUBLIC_BASE_URL` 和 `WEB_BASE_URL` 不作为生产启动的必填项，也不强制 HTTPS。它们只用于生成链接，不决定服务监听地址：前者生成本地文件访问链接，后者生成邀请和推广链接。保留默认值时使用本机开发地址；显式留空时生成相对链接，例如 `/api/v1/local-objects/...` 和 `/register?...`。
+`PUBLIC_BASE_URL` 和 `WEB_BASE_URL` 不作为生产启动的必填项，也不强制 HTTPS。它们只用于生成链接，不决定服务监听地址：前者生成本地文件访问链接，后者生成邀请和推广链接。保留默认值时使用本机开发地址；显式留空时生成相对链接，例如 `/api/v1/local-objects/...` 和 `/login?...`。
 
 前后端部署在同一台服务器时，可由反向代理用同一个域名提供 Web，并将 `/api/` 请求转发到后端。此时两个地址可填相同的对外根地址，或留空使用同源相对链接。填入的是用户浏览器实际访问的地址，不能将服务器的 `localhost` 当作远程用户的访问地址。服务监听地址和端口由 Uvicorn 启动参数配置。
 
 同一台服务器使用不同端口或不同域名仍属于跨域，需要在 `CORS_ORIGINS` 中填写允许访问 API 的前端和后台 Origin，用英文逗号分隔。需要对外分享完整邀请链接时，应填写实际的 `WEB_BASE_URL`；需要第三方服务访问本地文件时，应填写可被其访问的 `PUBLIC_BASE_URL`。
 
-生产暂不使用邮件时设置 `MAIL_MODE=disabled`，所有 SMTP 配置都可留空，不阻止服务启动。发送注册、找回密码和绑定邮箱验证码的接口会返回 HTTP 503 / `EMAIL_NOT_CONFIGURED`；已有账号的邮箱密码登录仍可使用。
+邮箱用户入口已于 2026-12-10 移除。历史 MAIL_MODE、SMTP 与 REGISTRATION_EMAIL_MOCK_ENABLED 配置不能恢复邮箱登录、注册或绑定；旧邮件环境参数仅保留配置兼容。
 
-真实发信时改为 `MAIL_MODE=smtp`，填写 `SMTP_HOST`、`SMTP_FROM`，以及邮件服务商要求的 `SMTP_USERNAME`、`SMTP_PASSWORD`，并开启 SSL 或 STARTTLS。默认 587 + STARTTLS；使用 465 时设置 `SMTP_USE_SSL=true`、`SMTP_STARTTLS=false`。所有环境均允许 `MAIL_MODE=preview` 返回测试验证码。
+阿里云短信使用 `SMS_ALIYUN_ACCESS_KEY_ID` / `SMS_ALIYUN_ACCESS_KEY_SECRET`，独立于 OSS 密钥。`SMS_MODE=managed` 使用管台维护的分用途模板；先执行 Alembic 迁移，再同步模板并启用。`disabled` 可在环境级强制关闭，签名审核通过后仍须完成运营商实名报备。`.venv/bin/python -m scripts.check_sms --probe` 只读检查阿里云签名/模板，不发送短信。配置和账号流程的接入范围见 [阿里云短信验证码通道](sms.md)。
 
 已有业务数据时必须先确认原来的 `SECRET_KEY` 和 `ENCRYPTION_KEY`，不要直接生成新值替换：`SECRET_KEY` 还参与邮箱及身份 HMAC 查找，修改会影响已有账号登录；`ENCRYPTION_KEY` 改变后无法解密旧数据。全新部署才生成新密钥；旧部署未显式设置 `ENCRYPTION_KEY` 时，还需保留从旧 `SECRET_KEY` 派生的加密密钥。
 

@@ -18,6 +18,7 @@ from app.api import (
     admin,
     billing,
     experience,
+    feedback,
     growth,
     identity,
     interviews,
@@ -27,6 +28,7 @@ from app.api import (
     question_bank,
     question_practice,
     question_sync,
+    sms,
 )
 from app.api.v1 import storage as cloud_storage
 from app.core.errors import BusinessError
@@ -180,6 +182,10 @@ def create_app(settings=None, runtime=None):
         question_bank.router,
         question_practice.router,
         question_sync.router,
+        sms.router,
+        sms.admin_router,
+        feedback.router,
+        feedback.admin_router,
     ):
         app.include_router(router, prefix="/api/v1")
     app.include_router(cloud_storage.router, prefix="/api/v1")

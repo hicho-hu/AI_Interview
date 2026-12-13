@@ -8,6 +8,7 @@ from alembic.config import Config
 from sqlalchemy import inspect, text
 
 from alembic import command
+from app.db.feedback_schema_v1 import CATEGORY_COMMENT, STATUS_COMMENT, USER_COMMENT
 from app.db.models import Base
 from app.db.numeric_user_keys_v1 import ID_COMMENT, REFERENCES, reference_comment
 from app.db.schema_docs_v1 import COLUMN_DOCS, TABLE_COMMENTS, comment_alter_statements
@@ -17,6 +18,9 @@ ROOT = Path(__file__).parents[1]
 CURRENT_COMMENTS = {
     ("users", "id"): ID_COMMENT,
     **{(table, column): reference_comment(old) for table, column, _, old in REFERENCES},
+    ("feedback", "user_id"): USER_COMMENT,
+    ("feedback", "category"): CATEGORY_COMMENT,
+    ("feedback", "status"): STATUS_COMMENT,
 }
 
 

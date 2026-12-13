@@ -13,6 +13,8 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import declarative_base
 
 from app.core.security import new_id, utcnow
+from app.db.feedback_schema_v1 import CATEGORY_COMMENT, KEY_INDEX, STATUS_COMMENT, USER_COMMENT
+from app.db.feedback_schema_v1 import columns as feedback_columns
 from app.db.question_bank_schema_v1 import define as define_question_bank
 from app.db.question_company_schema_v1 import SOURCE_TYPE_COMMENT
 from app.db.question_company_schema_v1 import define as define_question_companies
@@ -243,6 +245,13 @@ class Feedback(Entity, Base):
 
 
 attach_schema_documentation(Base.metadata)
+
+for feedback_column in feedback_columns():
+    setattr(Feedback, feedback_column.name, feedback_column)
+Index(KEY_INDEX, Feedback.submission_key_hash, unique=True)
+Feedback.__table__.c.category.comment = CATEGORY_COMMENT
+Feedback.__table__.c.status.comment = STATUS_COMMENT
+
 # Extend the current model after applying the immutable historical COMMENT snapshot.
 User.uid = uid_column(default=allocate_user_uid)
 Index(UID_INDEX, User.uid, unique=True)
@@ -265,6 +274,8 @@ from app.db import (  # noqa: E402, F401
 from app.db.numeric_user_keys_v1 import apply_current_schema  # noqa: E402
 
 apply_current_schema(Base.metadata)
+Feedback.__table__.c.user_id.nullable = True
+Feedback.__table__.c.user_id.comment = USER_COMMENT
 define_question_bank(Base.metadata)
 define_question_companies(Base.metadata)
 define_question_positions(Base.metadata)
@@ -293,3 +304,5 @@ define_collection_jobs(Base.metadata)
 from app.db.question_sync_schema_v1 import define as define_question_sync  # noqa: E402
 
 define_question_sync(Base.metadata)
+
+from app.db import sms_models  # noqa: E402, F401

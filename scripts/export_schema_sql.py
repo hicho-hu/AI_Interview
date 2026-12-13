@@ -17,6 +17,7 @@ from app.db.question_bank_schema_v1 import define as define_question_bank
 from app.db.question_catalog_data_v1 import company_rows, position_rows
 from app.db.question_practice_schema_v1 import default_rules
 from app.db.schema_docs_v1 import baseline_table, comment_alter_statements
+from app.db.sms_schema_v1 import channel_seed
 from app.db.user_uid_schema_v1 import seed_statement
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -53,11 +54,11 @@ def render_bootstrap_sql():
     ]
     for constraint in sorted(deferred, key=lambda item: item.name):
         collect(AddConstraint(constraint))
-    for name, rows in (("interview_companies", company_rows()), ("interview_positions", position_rows()), ("question_practice_rules", [default_rules()])):
+    for name, rows in (("interview_companies", company_rows()), ("interview_positions", position_rows()), ("question_practice_rules", [default_rules()]), ("sms_channels", [channel_seed()])):
         for row in rows:
             values = {
                 key: literal(json.dumps(value, ensure_ascii=False), String())
-                if isinstance(value, list)
+                if isinstance(value, (list, dict))
                 else value
                 for key, value in row.items()
             }
@@ -228,6 +229,28 @@ def render_product_eligibility_sql():
         "SET NAMES utf8mb4;\n\n" + output.getvalue())
 
 
+def render_sms_sql():
+    output = io.StringIO()
+    config = Config(str(ROOT / "alembic.ini"), output_buffer=output)
+    config.attributes["database_url"] = "mysql+pymysql://placeholder:placeholder@localhost/placeholder"
+    command.upgrade(config, "n3c7e5f69b82:o4d8f607ac93", sql=True)
+    return normalize_sql("-- 2026-12-13 短信模板管理与手机号账号：n3c7e5f69b82 -> o4d8f607ac93。\n"
+        "-- 新增3个短信表及3个已验证手机号字段；历史联系号码不会自动成为登录身份。\n"
+        "-- 默认关闭短信，部署后由管台同步审核通过的模板并开启。\n"
+        "-- 与Alembic upgrade head二选一；不包含AccessKey、Secret或用户资料。\n"
+        "SET NAMES utf8mb4;\n\n" + output.getvalue())
+
+
+def render_feedback_sql():
+    output = io.StringIO()
+    config = Config(str(ROOT / "alembic.ini"), output_buffer=output)
+    config.attributes["database_url"] = "mysql+pymysql://placeholder:placeholder@localhost/placeholder"
+    command.upgrade(config, "o4d8f607ac93:p5e9a718bd04", sql=True)
+    return normalize_sql("-- 2026-12-13 问题反馈中心：o4d8f607ac93 -> p5e9a718bd04。\n"
+        "-- 复用feedback表，允许匿名，新增页面路径、幂等及IP散列；更新类目和状态注释，保留历史反馈。\n"
+        "-- 与Alembic upgrade head二选一；不含用户反馈内容或密钥。\nSET NAMES utf8mb4;\n\n" + output.getvalue())
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -244,6 +267,8 @@ def main():
             "question-collection",
             "question-sync",
             "product-eligibility",
+            "sms-accounts",
+            "feedback-center",
         ],
         default="bootstrap",
     )
@@ -276,6 +301,8 @@ def main():
         "question-collection": render_question_collection_sql(),
         "question-sync": render_question_sync_sql(),
         "product-eligibility": render_product_eligibility_sql(),
+        "sms-accounts": render_sms_sql(),
+        "feedback-center": render_feedback_sql(),
     }
     print(
         json.dumps(artifacts, ensure_ascii=False) if args.json else artifacts[args.kind],

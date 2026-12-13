@@ -91,6 +91,8 @@ class PrivacyService(Service):
             row.text_encrypted, row.summary_encrypted, row.parse_status = None, None, "DELETED"
         for row in self.db.scalars(select(Feedback).where(Feedback.user_id == self.uid)):
             row.content_encrypted, row.reply_encrypted = self.rt.security.encrypt("[已删除]"), None
+            row.page_path = None
+            row.submission_key_hash = row.submission_hash = row.ip_hash = None
         for row in self.db.scalars(select(Consent).where(Consent.user_id == self.uid)):
             row.revoked_at = utcnow()
         for task in self.db.scalars(select(Task).where(Task.user_id == self.uid, Task.id != task_id)):
@@ -100,6 +102,14 @@ class PrivacyService(Service):
         self.db.execute(update(CreditBalance).where(CreditBalance.user_id == self.uid).values(remaining=0))
         account = self.db.scalar(select(UserAccount).where(UserAccount.user_id == self.uid))
         if account:
+            from app.db.sms_models import SMSChallenge
+
+            targets = [SMSChallenge.user_id == self.uid]
+            if account.login_phone_hash:
+                targets.append(SMSChallenge.phone_hash == account.login_phone_hash)
+            self.db.execute(update(SMSChallenge).where(or_(*targets)).values(
+                phone_encrypted=None, code_hash="", result_encrypted=None, status="ERASED", expires_at=utcnow()))
+            account.login_phone_hash = account.login_phone_encrypted = account.phone_verified_at = None
             conditions = [EmailChallenge.user_id == self.uid]
             if account.email_hash:
                 conditions.append(EmailChallenge.email_hash == account.email_hash)

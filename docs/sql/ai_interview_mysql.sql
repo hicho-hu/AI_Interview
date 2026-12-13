@@ -1,5 +1,5 @@
 -- AI 模拟面试服务：MySQL 8.4 全新建库 SQL（含中文表注释和全部字段注释）
--- 当前结构对应 Alembic 版本 n3c7e5f69b82，包含 62 张业务表和 1 张迁移版本表。
+-- 当前结构对应 Alembic 版本 p5e9a718bd04，包含 65 张业务表和 1 张迁移版本表。
 -- 仅在空数据库中执行；已有数据库请使用 alembic upgrade head；不要直接执行本建库 SQL。
 -- 不包含业务数据或凭证；ID、状态及时间等 ORM 客户端默认值由应用写入。
 -- 示例：mysql --default-character-set=utf8mb4 -h 127.0.0.1 -u root AI_Interview < docs/sql/ai_interview_mysql.sql
@@ -588,6 +588,38 @@ CREATE TABLE referral_registrations (
 
 CREATE INDEX ix_referral_inviter_version ON referral_registrations (inviter_id, config_version);
 
+CREATE TABLE sms_channels (
+    id VARCHAR(36) NOT NULL COMMENT '记录ID：通道固定default，其余为UUID',
+    created_at DATETIME(6) NOT NULL COMMENT '创建时间（UTC）',
+    updated_at DATETIME(6) NOT NULL COMMENT '更新时间（UTC）',
+    enabled BOOL NOT NULL COMMENT '是否开放短信账号业务；false时拒绝新发送，已发验证码仍按原有效期验证',
+    assets JSON NOT NULL COMMENT '阿里云签名和模板列表快照；含审核状态、模板正文和绑定签名，不含用户手机号或验证码',
+    synced_at DATETIME(6) COMMENT '最近一次成功从阿里云同步时间（UTC）',
+    updated_by VARCHAR(36) COMMENT '最近同步或调整通道的管理员，关联admin_users.id；初始化为空',
+    PRIMARY KEY (id),
+    FOREIGN KEY(updated_by) REFERENCES admin_users (id)
+)ENGINE=InnoDB CHARSET=utf8mb4 COMMENT='短信通道开关及阿里云签名/模板只读快照；不存AccessKey或Secret' COLLATE utf8mb4_0900_bin;
+
+CREATE TABLE sms_template_configs (
+    id VARCHAR(36) NOT NULL COMMENT '记录ID：通道固定default，其余为UUID',
+    created_at DATETIME(6) NOT NULL COMMENT '创建时间（UTC）',
+    updated_at DATETIME(6) NOT NULL COMMENT '更新时间（UTC）',
+    purpose VARCHAR(24) NOT NULL COMMENT '用途：REGISTER=注册，LOGIN=登录，BIND_PHONE=首次绑定，CHANGE_PHONE=换绑，RESET_PASSWORD=重置密码',
+    version INTEGER NOT NULL COMMENT '同用途从1递增的配置版本；与purpose联合唯一',
+    enabled BOOL NOT NULL COMMENT '该用途是否允许发送验证码',
+    sign_name VARCHAR(50) NOT NULL COMMENT '阿里云审核通过的签名名称',
+    template_code VARCHAR(64) NOT NULL COMMENT '阿里云验证码模板Code，SMS_开头',
+    code_variable VARCHAR(32) NOT NULL COMMENT '模板中的验证码变量名，不含${}，通常为code',
+    template_params JSON NOT NULL COMMENT '除验证码外的固定模板变量键值；验证码不得在此配置',
+    ttl_seconds INTEGER NOT NULL COMMENT '验证码有效时长，单位秒，60至300；实际不超过短信模板声明的5分钟',
+    reason VARCHAR(500) NOT NULL COMMENT '管理员配置变更原因',
+    created_by VARCHAR(36) NOT NULL COMMENT '发布配置的管理员ID，关联admin_users.id',
+    PRIMARY KEY (id),
+    CONSTRAINT uq_sms_purpose_version UNIQUE (purpose, version),
+    CONSTRAINT ck_sms_ttl_seconds CHECK (ttl_seconds BETWEEN 60 AND 300),
+    FOREIGN KEY(created_by) REFERENCES admin_users (id)
+)ENGINE=InnoDB CHARSET=utf8mb4 COMMENT='短信业务用途与阿里云模板的版本化映射；取各用途最新版本，旧版本供已发送挑战追溯' COLLATE utf8mb4_0900_bin;
+
 CREATE TABLE user_consents (
     user_id BIGINT NOT NULL COMMENT '所属用户 ID，关联 users.id，用于数据归属校验；BIGINT数字编号，关联users.id',
     consent_type VARCHAR(30) NOT NULL COMMENT '授权类型：PRIVACY/TERMS/AI_PROCESSING/MICROPHONE/CAMERA/SCREEN_CAPTURE；SUPPORT_REVIEW=后台人工审阅授权',
@@ -830,6 +862,43 @@ CREATE TABLE refund_requests (
 
 CREATE INDEX ix_refund_requests_created_at ON refund_requests (created_at);
 
+CREATE TABLE sms_challenges (
+    id VARCHAR(36) NOT NULL COMMENT '记录ID：通道固定default，其余为UUID',
+    created_at DATETIME(6) NOT NULL COMMENT '创建时间（UTC）',
+    updated_at DATETIME(6) NOT NULL COMMENT '更新时间（UTC）',
+    request_key_hash VARCHAR(64) NOT NULL COMMENT '发送请求幂等键的HMAC，全局唯一',
+    request_hash VARCHAR(64) NOT NULL COMMENT '发送目标、用途、角色和操作用户的HMAC，防止幂等键被换参复用',
+    phone_hash VARCHAR(64) NOT NULL COMMENT '规范化中国大陆手机号的HMAC，用于身份限定和持久化发信限额',
+    phone_encrypted LONGTEXT COMMENT '接收手机号密文；管理台仅展示掩码，注销时清除',
+    ip_hash VARCHAR(64) NOT NULL COMMENT '发送来源IP的HMAC，用于跨进程持久化限流，不保存明文IP',
+    purpose VARCHAR(24) NOT NULL COMMENT '限定用途：REGISTER/LOGIN/BIND_PHONE/CHANGE_PHONE/RESET_PASSWORD',
+    phone_role VARCHAR(12) NOT NULL COMMENT '号码角色：TARGET=目标号码；CURRENT=换绑时验证当前已绑定号码',
+    user_id BIGINT COMMENT '绑定/换绑操作用户，关联users.id；公开登录注册发送时为空',
+    auth_version INTEGER NOT NULL COMMENT '绑定/换绑发信时的用户会话版本快照，其他用途为0',
+    config_id VARCHAR(36) NOT NULL COMMENT '发送采用的模板配置版本ID，关联sms_template_configs.id',
+    code_hash VARCHAR(64) NOT NULL COMMENT '验证码和挑战ID绑定的HMAC，不保存明文验证码',
+    status VARCHAR(16) NOT NULL COMMENT '状态：SENDING=发送中，SENT=已提交，UNKNOWN=提交结果未知，FAILED=拒绝，USED=已消费，LOCKED=失败锁定，SUPERSEDED=被新码替代，ERASED=已注销',
+    attempts INTEGER NOT NULL COMMENT '错误验证码累计次数，最多5次；错误请求事务结束后仍持久化',
+    expires_at DATETIME(6) NOT NULL COMMENT '验证码到期时间（UTC），创建时冻结，配置变更不延长',
+    used_at DATETIME(6) COMMENT '成功消费时间（UTC）；未消费为空',
+    biz_id VARCHAR(100) COMMENT '阿里云发送回执ID；用于查询提交结果，不代表终端送达',
+    error_code VARCHAR(80) COMMENT '脱敏后的本系统发送错误码；无供应商原始错误或签名请求',
+    consume_key_hash VARCHAR(64) COMMENT '成功账号操作幂等键HMAC；仅同键同参允许重取已提交结果',
+    consume_request_hash VARCHAR(64) COMMENT '成功账号操作完整参数的HMAC，不保存密码或明文验证码',
+    result_encrypted LONGTEXT COMMENT '账号操作成功结果密文，用于幂等恢复；含令牌，不对管台展示，注销时清除',
+    PRIMARY KEY (id),
+    CONSTRAINT ck_sms_attempts CHECK (attempts BETWEEN 0 AND 5),
+    UNIQUE (request_key_hash),
+    FOREIGN KEY(user_id) REFERENCES users (id),
+    FOREIGN KEY(config_id) REFERENCES sms_template_configs (id)
+)ENGINE=InnoDB CHARSET=utf8mb4 COMMENT='持久化验证码挑战、发送幂等和尝试次数；明文验证码不落库，供应商超时不自动重发' COLLATE utf8mb4_0900_bin;
+
+CREATE INDEX ix_sms_ip_created ON sms_challenges (ip_hash, created_at);
+
+CREATE INDEX ix_sms_owner_created ON sms_challenges (user_id, created_at);
+
+CREATE INDEX ix_sms_phone_created ON sms_challenges (phone_hash, created_at);
+
 CREATE TABLE experience_feedback (
     id VARCHAR(36) NOT NULL COMMENT '面试体验评价ID（UUID）',
     user_id BIGINT NOT NULL COMMENT '评价所属用户数字ID，关联users.id；仅面试本人可提交及修改',
@@ -860,21 +929,27 @@ CREATE TABLE experience_feedback (
 CREATE INDEX ix_experience_feedback_user_id ON experience_feedback (user_id);
 
 CREATE TABLE feedback (
-    user_id BIGINT NOT NULL COMMENT '所属用户 ID，关联 users.id，用于数据归属校验；BIGINT数字编号，关联users.id',
+    user_id BIGINT COMMENT '反馈提交用户，BIGINT关联users.id；已登录记录真实UID，匿名反馈为空，不创建虚拟账号',
     interview_id VARCHAR(36) COMMENT '反馈涉及的面试 ID；通用反馈可为空',
-    category VARCHAR(30) NOT NULL COMMENT '反馈类型：CONTENT=内容问题，REPORT=报告纠错，PRIVACY=隐私，OTHER=其他',
+    category VARCHAR(30) NOT NULL COMMENT '反馈类目：FUNCTION=功能异常，ACCOUNT=账号登录，CONTENT=面试题目，REPORT=复盘报告，BILLING=权益支付，PRIVACY=隐私问题，SUGGESTION=体验建议，OTHER=其他',
     content_encrypted LONGTEXT NOT NULL COMMENT '加密保存的用户反馈、纠错或申诉内容',
-    status VARCHAR(30) NOT NULL COMMENT '处理状态：OPEN=待处理，IN_REVIEW=审核中，RESOLVED=已解决，REJECTED=已驳回',
+    status VARCHAR(30) NOT NULL COMMENT '处理状态：OPEN=待处理，RESOLVED=处理完成，REJECTED=无需处理；历史IN_REVIEW归入待处理',
     reply_encrypted LONGTEXT COMMENT '加密保存的管理员处理回复；尚未回复时为空',
     id VARCHAR(36) NOT NULL COMMENT '记录唯一标识（UUID，由应用生成）',
     created_at DATETIME(6) NOT NULL COMMENT '记录创建时间（UTC，精确到微秒，由应用写入）',
     updated_at DATETIME(6) NOT NULL COMMENT '记录最近更新时间（UTC，由应用在修改记录时刷新）',
+    page_path VARCHAR(300) COMMENT '用户提交反馈所在页面的相对路径；不含查询参数或片段，历史反馈为空，不能作为可信业务身份',
+    submission_key_hash VARCHAR(64) COMMENT '提交幂等键与真实用户或匿名范围绑定的HMAC；唯一索引uq_feedback_submission_key，旧接口无键时为空',
+    submission_hash VARCHAR(64) COMMENT '反馈提交参数及真实用户身份的HMAC，用于拒绝同幂等键换参；不保存反馈明文',
+    ip_hash VARCHAR(64) COMMENT '提交来源IP的HMAC，用于匿名反馈持久化频控，不保存明文IP；历史记录为空',
     PRIMARY KEY (id),
     FOREIGN KEY(user_id) REFERENCES users (id),
     FOREIGN KEY(interview_id) REFERENCES interviews (id)
 )ENGINE=InnoDB CHARSET=utf8mb4 COMMENT='用户反馈、报告纠错、申诉及管理员处理回复' COLLATE utf8mb4_0900_bin;
 
 CREATE INDEX ix_feedback_user_id ON feedback (user_id);
+
+CREATE UNIQUE INDEX uq_feedback_submission_key ON feedback (submission_key_hash);
 
 CREATE TABLE interview_plans (
     interview_id VARCHAR(36) NOT NULL COMMENT '所属面试 ID，关联 interviews.id；每场面试一份计划',
@@ -1104,12 +1179,17 @@ CREATE TABLE user_accounts (
     avatar_asset_id VARCHAR(36) COMMENT '已验证的头像媒体资产 ID',
     phone_encrypted LONGTEXT COMMENT '可选联系手机号（加密）；仅联系信息，未认证且不用于登录',
     system_avatar_key VARCHAR(16) COMMENT '用户选择的系统头像目录标识',
+    login_phone_hash VARCHAR(64) COMMENT '已验证登录手机号的HMAC；唯一索引uq_account_login_phone，历史未验证联系号码不自动绑定',
+    login_phone_encrypted LONGTEXT COMMENT '已验证登录手机号密文；独立于可选联系手机号，用于登录和短信安全操作',
+    phone_verified_at DATETIME(6) COMMENT '当前登录手机号验证成功时间（UTC）；换绑更新，注销清空',
     PRIMARY KEY (id),
     UNIQUE (user_id),
     FOREIGN KEY(user_id) REFERENCES users (id),
     UNIQUE (email_hash),
     FOREIGN KEY(avatar_asset_id) REFERENCES media_assets (id)
 )ENGINE=InnoDB CHARSET=utf8mb4 COMMENT='用户邮箱账号、安全凭证与资料扩展；关联既有业务用户' COLLATE utf8mb4_0900_bin;
+
+CREATE UNIQUE INDEX uq_account_login_phone ON user_accounts (login_phone_hash);
 
 ALTER TABLE interviews ADD CONSTRAINT fk_interview_resume FOREIGN KEY(resume_asset_id) REFERENCES resume_assets (id);
 
@@ -1159,6 +1239,8 @@ INSERT INTO interview_positions (id, code, name, family, description, status, so
 
 INSERT INTO question_practice_rules (id, created_at, updated_at, version, enabled, free_question_limit, interview_reward, max_rounds, vip_all_questions, voice_enabled) VALUES ('default', '2026-11-18 00:00:00', '2026-11-18 00:00:00', 1, true, 3, 1, 3, true, true);
 
+INSERT INTO sms_channels (id, created_at, updated_at, enabled, assets) VALUES ('default', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, false, '{"signatures": [], "templates": []}');
+
 INSERT INTO user_uid_sequences (name, next_uid) SELECT 'users', COALESCE(MAX(uid) + 1, 10000000) FROM users HAVING NOT EXISTS (SELECT 1 FROM user_uid_sequences WHERE name = 'users');
 
-INSERT INTO alembic_version (version_num) VALUES ('n3c7e5f69b82');
+INSERT INTO alembic_version (version_num) VALUES ('p5e9a718bd04');

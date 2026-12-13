@@ -1,0 +1,32 @@
+{
+  "local": {
+    "before": "m2b6d4e58a71",
+    "after": "n3c7e5f69b82",
+    "new_fields": [
+      {
+        "COLUMN_NAME": "new_user_only",
+        "COLUMN_COMMENT": "是否仅限新用户首单：须在注册时限内且从未成功支付；退款不恢复资格"
+      },
+      {
+        "COLUMN_NAME": "new_user_window_days",
+        "COLUMN_COMMENT": "新用户首单可购注册时限，单位24小时天数，1至365天；仅new_user_only为真时生效"
+      }
+    ],
+    "preexisting_products": 13
+  },
+  "production": {
+    "before": "m2b6d4e58a71",
+    "after": "n3c7e5f69b82",
+    "new_fields": [
+      {
+        "COLUMN_NAME": "new_user_only",
+        "COLUMN_COMMENT": "是否仅限新用户首单：须在注册时限内且从未成功支付；退款不恢复资格"
+      },
+      {
+        "COLUMN_NAME": "new_user_window_days",
+        "COLUMN_COMMENT": "新用户首单可购注册时限，单位24小时天数，1至365天；仅new_user_only为真时生效"
+      }
+    ],
+    "preexisting_products": 0
+  }
+}

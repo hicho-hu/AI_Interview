@@ -101,7 +101,7 @@ class GrowthService(Service):
         ).all()
         return {
             "code": code,
-            "url": self.rt.settings.web_base_url.rstrip("/") + "/register?" + urlencode({"invite": code}),
+            "url": self.rt.settings.web_base_url.rstrip("/") + "/login?" + urlencode({"invite": code}),
             "valid_invites": total,
             "current_rule_invites": count,
             "reward_count": rewards,
@@ -127,7 +127,7 @@ class GrowthService(Service):
         asset = self.db.get(MediaAsset, account.avatar_asset_id) if account and account.avatar_asset_id else None
         return {
             "id": row.id, "registered_at": row.created_at, "status": "REGISTERED",
-            "email": self.rt.security.decrypt(account.email_encrypted) if account and account.email_encrypted else None,
+            "uid": str(user.uid) if user else None,
             "nickname": user.nickname if user else None,
             "avatar_url": self.rt.storage.url(asset) if asset and asset.status == "READY" else None,
             "system_avatar_key": account.system_avatar_key if account else None,
@@ -282,7 +282,7 @@ class GrowthService(Service):
             },
             "alipay_account": self.rt.security.decrypt(row.alipay_account_encrypted) if row.alipay_account_encrypted else "",
             "url": self.rt.settings.web_base_url.rstrip("/")
-            + "/register?"
+            + "/login?"
             + urlencode({"promotion": row.code}),
             "registrations": counts,
             "accrued_minor": int(amounts.get("ACCRUED", 0)),
