@@ -1,9 +1,8 @@
 from datetime import datetime, timezone
 
-import httpx
 from sqlalchemy import select
 
-from app.core.errors import BusinessError, require
+from app.core.errors import require
 from app.core.security import utcnow
 from app.db.models import Consent, RevokedToken, Usage, User
 from app.db.user_repository import find_user, storage_owner_key
@@ -12,37 +11,12 @@ from app.modules.shared import Service
 
 class IdentityService(Service):
     def login(self, identity, nickname, dev=False):
-        if dev:
-            require(self.rt.settings.dev_login_enabled, "AUTH_DISABLED", "体验登录已禁用", 404)
-            identity = "dev:" + identity
-        else:
-            settings = self.rt.settings
-            require(
-                settings.wechat_app_id and settings.wechat_app_secret,
-                "AUTH_WECHAT_NOT_CONFIGURED",
-                "尚未配置微信登录",
-                503,
-            )
-            try:
-                result = httpx.get(
-                    "https://api.weixin.qq.com/sns/jscode2session",
-                    params={
-                        "appid": settings.wechat_app_id,
-                        "secret": settings.wechat_app_secret,
-                        "js_code": identity,
-                        "grant_type": "authorization_code",
-                    },
-                    timeout=10,
-                ).json()
-            except (httpx.HTTPError, ValueError) as exc:
-                raise BusinessError("AUTH_PROVIDER_UNAVAILABLE", "微信登录暂不可用", 503) from exc
-            require(
-                result.get("openid") and not result.get("errcode"),
-                "AUTH_WECHAT_REJECTED",
-                "微信 code 无效或已使用",
-                401,
-            )
-            identity = "wechat:" + result["openid"]
+        if not dev:
+            from app.modules.identity.wechat import WeChatIdentityService
+
+            return WeChatIdentityService(self.rt).login(identity, nickname)
+        require(self.rt.settings.dev_login_enabled, "AUTH_DISABLED", "体验登录已禁用", 404)
+        identity = "dev:" + identity
         digest = self.rt.security.identity_hash(identity)
         user = self.db.scalar(select(User).where(User.openid_hash == digest))
         if not user:

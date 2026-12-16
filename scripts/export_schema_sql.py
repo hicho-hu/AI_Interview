@@ -251,6 +251,18 @@ def render_feedback_sql():
         "-- 与Alembic upgrade head二选一；不含用户反馈内容或密钥。\nSET NAMES utf8mb4;\n\n" + output.getvalue())
 
 
+def render_wechat_sql():
+    output = io.StringIO()
+    config = Config(str(ROOT / "alembic.ini"), output_buffer=output)
+    config.attributes["database_url"] = "mysql+pymysql://placeholder:placeholder@localhost/placeholder"
+    command.upgrade(config, "p5e9a718bd04:q6fa829ce15", sql=True)
+    return normalize_sql("-- 2026-12-15 微信身份与手机号统一账号：p5e9a718bd04 -> q6fa829ce15。\n"
+        "-- 新增微信身份及短期登录请求表，短信挑战增加场景HMAC；不导入或合并用户业务数据。\n"
+        "-- 新微信身份必须验证手机号后注册或关联已有手机号账号；注册奖励只发一次。\n"
+        "-- 与Alembic upgrade head二选一；MySQL DDL隐式提交，执行前备份。\n"
+        "SET NAMES utf8mb4;\n\n" + output.getvalue())
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -269,6 +281,7 @@ def main():
             "product-eligibility",
             "sms-accounts",
             "feedback-center",
+            "wechat-accounts",
         ],
         default="bootstrap",
     )
@@ -303,6 +316,7 @@ def main():
         "product-eligibility": render_product_eligibility_sql(),
         "sms-accounts": render_sms_sql(),
         "feedback-center": render_feedback_sql(),
+        "wechat-accounts": render_wechat_sql(),
     }
     print(
         json.dumps(artifacts, ensure_ascii=False) if args.json else artifacts[args.kind],

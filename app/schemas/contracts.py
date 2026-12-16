@@ -176,6 +176,22 @@ class Question(DTO):
     resume_evidence: list[str] = Field(default_factory=list, max_length=8)
 
 
+class GeneratedPlan(DTO):
+    """Only model-owned plan fields; evidence-based annotations are rebuilt by the server."""
+
+    questions: list[Question] = Field(min_length=1, max_length=20)
+    resume_job_matches: list[str] = Field(default_factory=list, max_length=20)
+
+    @model_validator(mode="before")
+    @classmethod
+    def discard_server_annotations(cls, value):
+        if isinstance(value, dict):
+            owned = {"position_analysis", "resume_analysis", "interview_keywords",
+                     "technical_questions", "question_plan", "planning_policy"}
+            return {key: item for key, item in value.items() if key not in owned}
+        return value
+
+
 class Plan(DTO):
     questions: list[Question] = Field(min_length=1, max_length=20)
     resume_job_matches: list[str] = Field(default_factory=list, max_length=20)

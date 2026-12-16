@@ -1,5 +1,5 @@
 -- AI 模拟面试服务：MySQL 8.4 全新建库 SQL（含中文表注释和全部字段注释）
--- 当前结构对应 Alembic 版本 p5e9a718bd04，包含 65 张业务表和 1 张迁移版本表。
+-- 当前结构对应 Alembic 版本 q6fa829ce15，包含 67 张业务表和 1 张迁移版本表。
 -- 仅在空数据库中执行；已有数据库请使用 alembic upgrade head；不要直接执行本建库 SQL。
 -- 不包含业务数据或凭证；ID、状态及时间等 ORM 客户端默认值由应用写入。
 -- 示例：mysql --default-character-set=utf8mb4 -h 127.0.0.1 -u root AI_Interview < docs/sql/ai_interview_mysql.sql
@@ -642,6 +642,20 @@ CREATE TABLE user_id_aliases (
     CONSTRAINT fk_user_id_aliases_user_id_users FOREIGN KEY(user_id) REFERENCES users (id)
 )ENGINE=InnoDB CHARSET=utf8mb4 COMMENT='用户旧标识兼容映射；业务主键及外键已统一为BIGINT数字编号' COLLATE utf8mb4_0900_bin;
 
+CREATE TABLE wechat_identities (
+    id VARCHAR(36) NOT NULL COMMENT '记录ID，UUID',
+    created_at DATETIME(6) NOT NULL COMMENT '创建时间（UTC）',
+    updated_at DATETIME(6) NOT NULL COMMENT '更新时间（UTC）',
+    subject_hash VARCHAR(64) NOT NULL COMMENT '小程序AppID与微信openid的HMAC，唯一标识微信身份；不保存原始openid',
+    app_id VARCHAR(80) NOT NULL COMMENT '微信小程序公开AppID，用于身份命名空间，不是AppSecret',
+    user_id BIGINT COMMENT '已关联用户，BIGINT关联users.id；手机号注册完成前或注销清理后为空',
+    PRIMARY KEY (id),
+    UNIQUE (subject_hash),
+    FOREIGN KEY(user_id) REFERENCES users (id)
+)ENGINE=InnoDB CHARSET=utf8mb4 COMMENT='微信小程序身份与用户账号关联；新身份验证手机号前不创建用户、不发放权益' COLLATE utf8mb4_0900_bin;
+
+CREATE INDEX ix_wechat_identities_user_id ON wechat_identities (user_id);
+
 CREATE TABLE interviews (
     user_id BIGINT NOT NULL COMMENT '所属用户 ID，关联 users.id，用于数据归属校验；BIGINT数字编号，关联users.id',
     job_profile_id VARCHAR(36) NOT NULL COMMENT '目标岗位档案 ID，关联 job_profiles.id',
@@ -886,6 +900,7 @@ CREATE TABLE sms_challenges (
     consume_key_hash VARCHAR(64) COMMENT '成功账号操作幂等键HMAC；仅同键同参允许重取已提交结果',
     consume_request_hash VARCHAR(64) COMMENT '成功账号操作完整参数的HMAC，不保存密码或明文验证码',
     result_encrypted LONGTEXT COMMENT '账号操作成功结果密文，用于幂等恢复；含令牌，不对管台展示，注销时清除',
+    context_hash VARCHAR(64) COMMENT '验证码验证场景HMAC；微信注册关联待注册凭证，普通Web验证码为空，禁止跨场景消费',
     PRIMARY KEY (id),
     CONSTRAINT ck_sms_attempts CHECK (attempts BETWEEN 0 AND 5),
     UNIQUE (request_key_hash),
@@ -898,6 +913,30 @@ CREATE INDEX ix_sms_ip_created ON sms_challenges (ip_hash, created_at);
 CREATE INDEX ix_sms_owner_created ON sms_challenges (user_id, created_at);
 
 CREATE INDEX ix_sms_phone_created ON sms_challenges (phone_hash, created_at);
+
+CREATE TABLE wechat_login_requests (
+    id VARCHAR(36) NOT NULL COMMENT '记录ID，UUID',
+    created_at DATETIME(6) NOT NULL COMMENT '创建时间（UTC）',
+    updated_at DATETIME(6) NOT NULL COMMENT '更新时间（UTC）',
+    request_key_hash VARCHAR(64) NOT NULL COMMENT '微信登录幂等键HMAC，唯一；旧客户端未传键时使用code的HMAC派生',
+    request_hash VARCHAR(64) NOT NULL COMMENT '登录code及展示昵称的请求HMAC，同键换参拒绝',
+    identity_id VARCHAR(36) COMMENT '微信身份关联，关联wechat_identities.id；兑换code前为空',
+    ticket_hash VARCHAR(64) COMMENT '待手机号注册凭证HMAC，唯一；原始凭证仅通过加密回执恢复',
+    ip_hash VARCHAR(64) COMMENT '请求来源IP的HMAC，用于持久化限流；不保存明文IP，注销清理后为空',
+    status VARCHAR(24) NOT NULL COMMENT '状态：EXCHANGING=兑换中，PHONE_REQUIRED=待验证手机号，AUTHENTICATED=已有用户登录，COMPLETED=手机号注册完成，FAILED=失败',
+    error_code VARCHAR(64) COMMENT '失败业务错误码，不保存微信密钥、原始响应或用户资料',
+    result_encrypted LONGTEXT COMMENT '登录或待注册结果密文；可能含短期凭证或用户令牌，注销后清除',
+    expires_at DATETIME(6) NOT NULL COMMENT '请求幂等回执与待注册凭证的失效时间（UTC），默认10分钟',
+    completed_at DATETIME(6) COMMENT '完成已有用户登录或手机号注册的时间（UTC）',
+    PRIMARY KEY (id),
+    UNIQUE (request_key_hash),
+    FOREIGN KEY(identity_id) REFERENCES wechat_identities (id),
+    UNIQUE (ticket_hash)
+)ENGINE=InnoDB CHARSET=utf8mb4 COMMENT='微信登录请求、短期待注册凭证及加密幂等回执；不保存微信code或session_key明文' COLLATE utf8mb4_0900_bin;
+
+CREATE INDEX ix_wechat_login_ip_time ON wechat_login_requests (ip_hash, created_at);
+
+CREATE INDEX ix_wechat_login_requests_identity_id ON wechat_login_requests (identity_id);
 
 CREATE TABLE experience_feedback (
     id VARCHAR(36) NOT NULL COMMENT '面试体验评价ID（UUID）',
@@ -1243,4 +1282,4 @@ INSERT INTO sms_channels (id, created_at, updated_at, enabled, assets) VALUES ('
 
 INSERT INTO user_uid_sequences (name, next_uid) SELECT 'users', COALESCE(MAX(uid) + 1, 10000000) FROM users HAVING NOT EXISTS (SELECT 1 FROM user_uid_sequences WHERE name = 'users');
 
-INSERT INTO alembic_version (version_num) VALUES ('p5e9a718bd04');
+INSERT INTO alembic_version (version_num) VALUES ('q6fa829ce15');

@@ -24,6 +24,25 @@ CHAT_URL = "https://workspace.example.invalid/compatible-mode/v1"
 WS_URL = "wss://workspace.example.invalid/api-ws/v1/inference"
 
 
+@pytest.mark.parametrize("model", ["qwen4-max", "qwen3.8-flash"])
+def test_qwen_text_models_use_json_with_thinking_disabled(monkeypatch, model):
+    settings = Settings(_env_file=None, provider_mode="compatible", provider_url=CHAT_URL,
+                        provider_api_key="synthetic-test-key", provider_model=model)
+    payload = {"responsibilities": ["开发API"], "required_skills": ["Python"], "competencies": ["开发"]}
+
+    def post(url, **options):
+        body = options["json"]
+        assert body["model"] == model and body["enable_thinking"] is False
+        assert "stream" not in body and "reasoning_effort" not in body
+        assert body["response_format"]["type"] == "json_schema"
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(payload)}}],
+            "usage": {"prompt_tokens": 20, "completion_tokens": 10}})
+
+    monkeypatch.setattr(httpx, "post", post)
+    result = CompatibleProvider(settings, None).invoke("job", {"jd_text": "开发Python API"}, JobStructure.model_json_schema())
+    assert JobStructure.model_validate(result["data"]).required_skills == ["Python"]
+
+
 def qwen_settings(**kwargs):
     return Settings(
         _env_file=None,

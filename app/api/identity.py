@@ -1,18 +1,32 @@
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Header, Request
 from sqlalchemy import select
 
 from app.api.dependencies import current_user, db_session, ok, service
 from app.db.models import Consent
 from app.modules.identity.service import IdentityService
+from app.modules.identity.wechat import WeChatIdentityService
 from app.modules.privacy.service import PrivacyService
 from app.schemas.contracts import ConsentInput, DevLogin, Envelope, Login, UserPatch
+from app.schemas.wechat import WeChatPhoneCode, WeChatPhoneRegister
 
 router = APIRouter(tags=["身份与用户"])
 
 
 @router.post("/auth/wechat-login", response_model=Envelope)
-def wechat_login(data: Login, request: Request, db=Depends(db_session, scope="function")):
-    return ok(request, IdentityService(request.app.state.runtime, db).login(data.code, data.nickname))
+def wechat_login(data: Login, request: Request, idempotency_key: str = Header(None, min_length=1, max_length=120)):
+    return ok(request, WeChatIdentityService(request.app.state.runtime).login(
+        data.code, data.nickname, idempotency_key, request.client.host if request.client else "local"))
+
+
+@router.post("/auth/wechat-phone-code", response_model=Envelope)
+def wechat_phone_code(data: WeChatPhoneCode, request: Request, idempotency_key: str = Header(...)):
+    return ok(request, WeChatIdentityService(request.app.state.runtime).send_phone_code(
+        data, idempotency_key, request.client.host if request.client else "local"))
+
+
+@router.post("/auth/wechat-phone-register", response_model=Envelope)
+def wechat_phone_register(data: WeChatPhoneRegister, request: Request, idempotency_key: str = Header(...)):
+    return ok(request, WeChatIdentityService(request.app.state.runtime).register(data, idempotency_key))
 
 
 @router.post("/auth/dev-login", response_model=Envelope)

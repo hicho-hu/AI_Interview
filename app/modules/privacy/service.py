@@ -108,7 +108,8 @@ class PrivacyService(Service):
             if account.login_phone_hash:
                 targets.append(SMSChallenge.phone_hash == account.login_phone_hash)
             self.db.execute(update(SMSChallenge).where(or_(*targets)).values(
-                phone_encrypted=None, code_hash="", result_encrypted=None, status="ERASED", expires_at=utcnow()))
+                phone_encrypted=None, code_hash="", result_encrypted=None, context_hash=None,
+                status="ERASED", expires_at=utcnow()))
             account.login_phone_hash = account.login_phone_encrypted = account.phone_verified_at = None
             conditions = [EmailChallenge.user_id == self.uid]
             if account.email_hash:
@@ -119,6 +120,16 @@ class PrivacyService(Service):
                 account.avatar_asset_id
             ) = None
             account.auth_version += 1
+        from app.db.wechat_repository import scrub_user
+
+        request_ids = scrub_user(self.db, self.uid)
+        if request_ids:
+            from app.db.sms_models import SMSChallenge
+
+            contexts = [self.rt.security.identity_hash("wechat-phone-context:" + item) for item in request_ids]
+            self.db.execute(update(SMSChallenge).where(SMSChallenge.context_hash.in_(contexts)).values(
+                phone_encrypted=None, code_hash="", result_encrypted=None, context_hash=None,
+                status="ERASED", expires_at=utcnow()))
         user = self.db.get(User, self.uid)
         user.nickname, user.openid_hash, user.status, user.credits = "[已删除]", new_id(), "DELETED", 0
         self.db.execute(delete(Idempotency).where(Idempotency.user_id == self.uid))

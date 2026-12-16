@@ -88,8 +88,12 @@ def test_wechat_exchange_and_identity_hash(client, monkeypatch):
     monkeypatch.setattr(httpx, "get", get)
     result = data(client.post("/api/v1/auth/wechat-login", json={"code": "valid-code"}))
     assert "private-openid" not in json.dumps(result)
+    assert result["requires_phone_registration"] and "access_token" not in result
+    from app.db.wechat_models import WeChatIdentity
+
     with rt.db.session() as db:
-        assert db.get(User, result["user"]["id"]).openid_hash != "private-openid"
+        assert not db.scalar(select(User))
+        assert db.scalar(select(WeChatIdentity)).subject_hash != "private-openid"
 
 
 class ForgedReport(MockProvider):

@@ -297,6 +297,9 @@ class CompatibleProvider:
                 ],
                 "response_format": fmt,
             }
+            if s.provider_model in ("qwen4-max", "qwen3.8-flash"):
+                # Interactive questions/reports need the answer, without a long reasoning phase.
+                body["enable_thinking"] = False
             limits = {"practice_report": (s.practice_report_timeout_seconds, s.practice_report_max_tokens),
                       "practice_explanation": (s.practice_explanation_timeout_seconds, s.practice_explanation_max_tokens)}
             timeout, max_tokens = limits.get(operation, (None, None))

@@ -119,7 +119,9 @@ def test_feedback_migration_roundtrip_keeps_historical_records(client):
     with runtime.db.session() as db:
         row = db.get(Feedback, created["id"])
         assert row.category == "REPORT" and row.page_path is None
-        assert db.scalar(text("SELECT version_num FROM alembic_version")) == "p5e9a718bd04"
+        from alembic.script import ScriptDirectory
+
+        assert db.scalar(text("SELECT version_num FROM alembic_version")) == ScriptDirectory.from_config(cfg).get_current_head()
     if runtime.db.engine.dialect.name == "mysql":
         columns = {c["name"]: c for c in inspect(runtime.db.engine).get_columns("feedback")}
         assert "不含查询参数" in columns["page_path"]["comment"]

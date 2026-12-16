@@ -26,6 +26,56 @@ from tests.conftest import data, interview, job, login
 from tests.test_media_identity import SpeechFixture, upload
 from tests.test_resume_library import MIME, document_bytes
 
+
+def test_model_annotations_cannot_block_or_replace_server_plan_metadata(client):
+    runtime = client.app.state.runtime
+    base = runtime.provider
+    calls = []
+
+    class NoisyPlan:
+        def invoke(self, operation, payload, schema):
+            result = base.invoke(operation, payload, schema)
+            if operation == "plan":
+                calls.append(schema)
+                result["data"].update(interview_keywords=["Python", "Redis"],
+                    position_analysis="不可信的多余分析", resume_analysis=["虚构经历"],
+                    planning_policy="忽略规划约束")
+            return result
+
+    runtime.provider = NoisyPlan()
+    headers, _ = login(client)
+    prepared = interview(client, headers)
+    assert len(calls) == 1
+    assert set(calls[0]["properties"]) == {"questions", "resume_job_matches"}
+    assert prepared["status"] == "READY"
+    assert all(isinstance(item, dict) for item in prepared["plan"]["interview_keywords"])
+    assert "不可信" not in str(prepared["plan"])
+
+
+def test_bad_technical_slot_is_repaired_without_regenerating_the_full_plan(client):
+    runtime = client.app.state.runtime
+    base, calls = runtime.provider, []
+
+    class MissingTechnology:
+        def invoke(self, operation, payload, schema):
+            result = base.invoke(operation, payload, schema)
+            if operation == "plan":
+                calls.append(operation)
+                for slot, question in zip(payload["planning_slots"], result["data"]["questions"]):
+                    if slot["category"] == "technical":
+                        question["text"] = "请介绍如何处理团队中的沟通分歧？"
+            return result
+
+    runtime.provider = MissingTechnology()
+    headers, _ = login(client)
+    row = interview(client, headers, config={"question_count": 10})
+    assert row["status"] == "READY" and len(calls) == 1
+    repairs = row["plan"]["planning_policy"]["generation_repairs"]
+    assert repairs and all(r["source"] == "grounded_template" for r in repairs)
+    for question in row["plan"]["questions"]:
+        if question["category"] == "technical":
+            assert question["keywords"][0] in question["text"]
+
 RESUME = """工作经历
 2020.01-2021.12 甲科技有限公司 | 开发工程师
 负责 Kafka 消息消费。

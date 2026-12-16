@@ -305,4 +305,4 @@ from app.db.question_sync_schema_v1 import define as define_question_sync  # noq
 
 define_question_sync(Base.metadata)
 
-from app.db import sms_models  # noqa: E402, F401
+from app.db import sms_models, wechat_models  # noqa: E402, F401

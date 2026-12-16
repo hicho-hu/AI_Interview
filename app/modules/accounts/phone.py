@@ -23,8 +23,8 @@ from app.providers.sms import AliyunSMS
 
 
 class PhoneAccountService:
-    def __init__(self, runtime, user_id=None):
-        self.rt, self.uid = runtime, user_id
+    def __init__(self, runtime, user_id=None, context_hash=None):
+        self.rt, self.uid, self.context_hash = runtime, user_id, context_hash
 
     def digest(self, value):
         return self.rt.security.identity_hash(value)
@@ -48,7 +48,10 @@ class PhoneAccountService:
         self.key(key)
         purpose, role = data.purpose, getattr(data, "phone_role", "TARGET")
         digest, ip_hash = self.phone_hash(data.phone), self.digest("sms-ip:" + ip)
-        fingerprint = self.digest(dump({"phone": data.phone, "purpose": purpose, "role": role, "owner": self.uid}))
+        payload = {"phone": data.phone, "purpose": purpose, "role": role, "owner": self.uid}
+        if self.context_hash:
+            payload["context"] = self.context_hash
+        fingerprint = self.digest(dump(payload))
         # The reservation commits before touching a billed, non-idempotent provider.
         with self.rt.db.session() as db:
             manager = SMSManagementService(self.rt, db)
@@ -73,7 +76,7 @@ class PhoneAccountService:
                 phone_hash=digest, phone_encrypted=self.rt.security.encrypt(data.phone), ip_hash=ip_hash,
                 purpose=purpose, phone_role=role, user_id=self.uid, auth_version=account.auth_version if account else 0,
                 config_id=config.id, code_hash=self.digest(f"sms-code:{identity}:{code}"), status="SENDING", attempts=0,
-                expires_at=now + timedelta(seconds=config.ttl_seconds))
+                expires_at=now + timedelta(seconds=config.ttl_seconds), context_hash=self.context_hash)
             db.add(row)
             db.flush()
         receipt, failure = None, None
@@ -125,6 +128,7 @@ class PhoneAccountService:
     def _proof(self, row, phone_hash, purpose, role, code, version):
         matching = row and row.phone_hash == phone_hash and row.purpose == purpose and row.phone_role == role
         matching = matching and row.user_id == self.uid and (not self.uid or row.auth_version == version)
+        matching = matching and row.context_hash == self.context_hash
         if matching and row.attempts >= 5:
             return BusinessError("SMS_CODE_LOCKED", "验证码尝试次数过多，请重新获取", 429)
         if not matching or row.expires_at <= utcnow() or row.status not in ("SENT", "UNKNOWN", "SENDING"):
@@ -167,12 +171,14 @@ class PhoneAccountService:
             self.uid = user.id
         return self.consume(data, purpose, key, replay_only=replay_only)
 
-    def consume(self, data, purpose, key, replay_only=False):
+    def consume(self, data, purpose, key, replay_only=False, operation=None, prepare=None):
         self.key(key)
         fingerprint = self.digest(dump(data.model_dump()))
         consume_key = self.digest("sms-consume:" + key)
         failure, result = None, None
         with self.rt.db.session() as db:
+            if prepare:
+                prepare(db)
             digest = self.phone_hash(data.phone)
             subject = repo.user_account(db, self.uid) if self.uid else repo.phone_account(db, digest)
             user = repo.user(db, self.uid or subject.user_id, lock=True) if self.uid or subject else None
@@ -187,6 +193,7 @@ class PhoneAccountService:
             if row and row.status == "USED" and row.consume_key_hash == consume_key:
                 require(row.consume_request_hash == fingerprint, "IDEMPOTENCY_CONFLICT", "幂等键已用于不同账号操作", 409)
                 require(row.purpose == purpose and row.phone_hash == digest and row.user_id == self.uid
+                        and row.context_hash == self.context_hash
                         and row.result_encrypted and row.expires_at > utcnow(),
                         "SMS_CODE_INVALID", "原操作已失效，请重新登录", 400)
                 result = json.loads(self.rt.security.decrypt(row.result_encrypted))
@@ -205,7 +212,7 @@ class PhoneAccountService:
                 failure = self._proof(locked.get(data.current_challenge_id), subject.login_phone_hash,
                                       purpose, "CURRENT", data.current_code, subject.auth_version)
             if not failure:
-                result = self._apply(db, purpose, data, digest, user, subject)
+                result = (operation or self._apply)(db, purpose, data, digest, user, subject)
                 row.status, row.used_at = "USED", utcnow()
                 row.consume_key_hash, row.consume_request_hash = consume_key, fingerprint
                 row.result_encrypted = self.rt.security.encrypt(dump(result))
@@ -225,7 +232,7 @@ class PhoneAccountService:
             db.flush()
             account = UserAccount(user_id=user.id, auth_version=1, login_phone_hash=digest,
                 login_phone_encrypted=self.rt.security.encrypt(data.phone), phone_verified_at=utcnow(),
-                password_hash=password_hash(data.password))
+                password_hash=password_hash(data.password) if data.password else None)
             db.add(account)
             db.flush()
             BillingService(self.rt, db, user.id).ledger("WELCOME", {"UNIVERSAL": user.credits}, "GRANTED", f"welcome:{user.id}")

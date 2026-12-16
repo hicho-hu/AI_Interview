@@ -536,7 +536,8 @@ def annotate_plan(plan, blueprint):
     return plan
 
 
-def mock_question(slot, payload):
+def grounded_question(slot, payload):
+    """Build a source-backed question when a generated slot cannot be accepted."""
     en = payload["config"]["language"] == "en-US"
     title = payload["job_title"]
     evidence = slot["jd_evidence"]
@@ -589,3 +590,7 @@ def mock_question(slot, payload):
         "question_type": "经历深挖" if slot["category"] == "work_experience" else "场景分析",
         "jd_evidence": evidence,
     }
+
+
+def mock_question(slot, payload):
+    return grounded_question(slot, payload)

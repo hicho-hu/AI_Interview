@@ -13,6 +13,7 @@ from app.modules.interview.planner import (
     annotate_plan,
     build_blueprint,
     eligible_bank,
+    grounded_question,
     planning_slots,
     skills_in,
     validate_question,
@@ -22,7 +23,7 @@ from app.modules.job_profile.resume_facts import recent_employment, resume_facts
 from app.modules.shared import Service
 from app.providers.ai import decode_audio
 from app.providers.live import audio_turn, live_sink, publish
-from app.schemas.contracts import Decision, Plan, Question, SynthesizedAudio, Transcript
+from app.schemas.contracts import Decision, GeneratedPlan, Question, SynthesizedAudio, Transcript
 
 
 class EngineService(Service):
@@ -98,12 +99,24 @@ class EngineService(Service):
         career = self.career_context(row)
         blueprint = self.blueprint(row, career)
         slots = planning_slots(blueprint, row.config_json["question_count"])
+        repairs = []
 
         def validate(plan):
             require(len(plan["questions"]) == len(slots), "AI_OUTPUT_INVALID", "面试计划题数不符", 502)
             previous = []
+            repairs.clear()
             for index, question in enumerate(plan["questions"]):
-                question = validate_question(question, slots[index], blueprint, previous)
+                slot = slots[index]
+                try:
+                    question = validate_question(question, slot, blueprint, previous)
+                except BusinessError as error:
+                    # Repair a bad slot, rather than repeatedly regenerating all valid questions.
+                    question, selection = self.bank_choice(bank_items, slot, blueprint, previous)
+                    if not question:
+                        candidate = grounded_question(slot, {"config": row.config_json, "job_title": job.job_title})
+                        question = Question.model_validate(validate_question(candidate, slot, blueprint, previous)).model_dump()
+                    repairs.append({"sequence": index + 1, "reason_code": error.code,
+                                    "source": "question_bank" if selection else "grounded_template"})
                 plan["questions"][index] = question
                 previous.append(question["text"])
 
@@ -145,7 +158,7 @@ class EngineService(Service):
                 "config": row.config_json,
                 "time_budget": time_budget(row.config_json, 0),
             },
-            Plan,
+            GeneratedPlan,
             row.id,
             request_id=self.rid,
             validate=validate,
@@ -163,6 +176,7 @@ class EngineService(Service):
                 used.add(selection["item_id"])
         plan["bank_selections"] = selections
         annotate_plan(plan, blueprint)
+        plan["planning_policy"]["generation_repairs"] = repairs
         self.db.add(
             InterviewPlan(
                 interview_id=row.id,

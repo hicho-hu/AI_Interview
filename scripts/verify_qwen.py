@@ -159,7 +159,7 @@ def main():
         return diagnose_websocket(settings)
     if "--asr" in sys.argv:
         return verify_asr(settings)
-    if settings.provider_model != "qwen3.8-omni-flash" or settings.tts_provider != "dashscope":
+    if settings.provider_mode != "compatible" or not settings.provider_model or settings.tts_provider != "dashscope":
         raise SystemExit("请先启用 Qwen Chat 与 DashScope TTS 配置")
     provider = CompatibleProvider(settings, None)
     failed = False

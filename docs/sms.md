@@ -40,6 +40,8 @@ SMS_DAILY_LIMIT=1000
 .venv/bin/alembic upgrade head
 ```
 
+当前完整后端还包括反馈迁移 `p5e9a718bd04` 和 [微信账号迁移 `q6fa829ce15`](wechat-phone-accounts.md)。仅手工执行短信单项SQL不会补齐这些后续结构；尤其新代码查询短信挑战时需要微信迁移新增的 `context_hash`。推荐直接升级到当前head，手工执行时按各文件前置版本依次执行。
+
 若需要手工 SQL，可执行 [增量 SQL](sql/update_20261213_sms_accounts_mysql.sql)，与 Alembic 二选一。该文件含迁移标记更新，不应重复执行。新增 `sms_channels`、`sms_template_configs`、`sms_challenges` 三张表，以及 `user_accounts` 三个已验证手机号字段和唯一索引；均带中文数据库注释。旧未验证联系手机号不会自动转换为登录身份。
 
 迁移后登录管台，打开「平台管理 → 短信服务」，依次点击「同步阿里云模板」「开启短信服务」。首次同步仅按唯一、已审核的同名模板初始化缺失用途；后续同步不覆盖已发布配置。也可在目标服务器执行：
