@@ -9,6 +9,11 @@ from app.db.product_repository import pending as pending_product_order
 from app.db.repository import owned
 from app.modules.billing.catalog import DEFAULT_PRODUCTS as PRODUCTS
 from app.modules.billing.eligibility import enforce, order_policy
+from app.modules.billing.payment_policy import (
+    DEVELOPMENT_PRICE,
+    development_payment,
+    require_payment_environment,
+)
 from app.modules.shared import Service
 
 MODES = ("TEXT", "VOICE", "VIDEO")
@@ -139,6 +144,7 @@ class BillingService(Service):
     def order(self, data, key):
         def create():
             from app.db.admin_models import OrderSnapshot
+            from app.modules.billing.wechat_pay import WeChatPayments
             from app.modules.growth.service import GrowthService
 
             user = self.lock_user()
@@ -158,10 +164,12 @@ class BillingService(Service):
                 existing = pending_product_order(self.db, self.uid, data.product_code)
                 if existing:
                     return self.order_view(existing)
+            test_payment = development_payment(self.rt.settings) and bool(
+                WeChatPayments(self.rt, self.db).readiness()["methods"])
             row = Order(
                 user_id=self.uid,
                 product_code=data.product_code,
-                amount_minor=product["amount_minor"],
+                amount_minor=1 if test_payment else product["amount_minor"],
                 credits=product["credits"],
                 currency=product.get("currency", "CNY"),
             )
@@ -177,6 +185,7 @@ class BillingService(Service):
                         "promotion": GrowthService(self.rt, self.db, self.uid).promotion_snapshot(),
                         "currency": "CNY",
                         **product,
+                        "wechat_price_policy": DEVELOPMENT_PRICE if test_payment else "STANDARD",
                     },
                 )
             )
@@ -200,8 +209,11 @@ class BillingService(Service):
         return int(snapshot.snapshot_json.get("vip_days", 0)) if snapshot else 0
 
     def pay(self, order_id, key):
+        from app.db.payment_repository import transaction
+        from app.modules.billing.wechat_pay import WeChatPayments
+
         require(
-            self.rt.settings.mock_payment_enabled,
+            self.rt.settings.mock_payment_enabled and not WeChatPayments(self.rt, self.db).readiness()["methods"],
             "BILLING_PAYMENT_NOT_CONFIGURED",
             "当前服务未开启模拟支付",
             503,
@@ -210,35 +222,42 @@ class BillingService(Service):
         def pay_once():
             user = self.lock_user()
             row = owned(self.db, Order, order_id, self.uid)
+            require(not transaction(self.db, order_id=order_id), "BILLING_PAYMENT_CHANNEL_CONFLICT",
+                    "此订单已发起微信支付，请查询原支付结果", 409)
             require(row.status in ("PENDING", "PAID"), "BILLING_INVALID_STATE", "订单不可支付", 409)
             if row.status == "PENDING":
                 enforce(self.db, user, order_policy(self.db, row))
-            changed = self.db.execute(
-                update(Order)
-                .where(Order.id == order_id, Order.status == "PENDING")
-                .values(status="PAID", paid_at=utcnow(), provider_trade_no=f"dev:{order_id}")
-            )
-            if changed.rowcount:
-                from app.modules.membership.service import MembershipService
-
-                amounts = self.order_credits(row)
-                amounts = amounts if amounts is not None else {"UNIVERSAL": row.credits}
-                for mode, quantity in amounts.items():
-                    if quantity:
-                        self.change_balance(mode, quantity)
-                self.ledger(
-                    "PURCHASE", amounts, "GRANTED", f"order:{order_id}", amount_minor=row.amount_minor
-                )
-                from app.modules.growth.service import GrowthService
-
-                GrowthService(self.rt, self.db, self.uid).on_paid(row)
-                if self.order_vip_days(row):
-                    MembershipService(self.rt, self.db, self.uid).grant(self.order_vip_days(row), f"order:{row.id}", row.id)
+            self.confirm_paid(row, f"dev:{order_id}")
             self.db.refresh(row)
             self.audit("DEV_ORDER_PAID", row.id)
             return self.order_view(row)
 
         return self.idem(f"order:pay:{order_id}", key, {}, pay_once)
+
+    def confirm_paid(self, row, trade_no, paid_at=None):
+        """Caller holds the owner lock and has verified the provider or explicitly enabled mock channel."""
+        require_payment_environment(self.rt.settings, order_policy(self.db, row))
+        changed = self.db.execute(update(Order).where(Order.id == row.id, Order.status == "PENDING").values(
+            status="PAID", paid_at=paid_at or utcnow(), provider_trade_no=trade_no))
+        if changed.rowcount:
+            from app.modules.growth.service import GrowthService
+            from app.modules.membership.service import MembershipService
+
+            amounts = self.order_credits(row)
+            amounts = amounts if amounts is not None else {"UNIVERSAL": row.credits}
+            for mode, quantity in amounts.items():
+                if quantity:
+                    self.change_balance(mode, quantity)
+            self.ledger("PURCHASE", amounts, "GRANTED", f"order:{row.id}", amount_minor=row.amount_minor)
+            GrowthService(self.rt, self.db, self.uid).on_paid(row)
+            from app.modules.sharing.service import ShareService
+
+            ShareService(self.rt, self.db, self.uid).on_paid(row)
+            days = self.order_vip_days(row)
+            if days:
+                MembershipService(self.rt, self.db, self.uid).grant(days, f"order:{row.id}", row.id)
+        self.db.refresh(row)
+        return bool(changed.rowcount)
 
     def refund(self, order_id, key):
         require(
@@ -295,6 +314,9 @@ class BillingService(Service):
     def order_view(self, row):
         policy = order_policy(self.db, row)
         return {
+            "wechat_test_payment": policy.get("wechat_price_policy") == DEVELOPMENT_PRICE,
+            "payment_channel": "WECHAT" if (row.provider_trade_no or "").startswith("wechat:") else
+                "DEV" if (row.provider_trade_no or "").startswith("dev:") else None,
             **{
                 name: getattr(row, name)
                 for name in (

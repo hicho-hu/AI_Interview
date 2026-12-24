@@ -50,7 +50,7 @@ def json_credits(credits):
 
 def render_initial_data_sql(login_name="admin", display_name="超级管理员", encoded_password=None, mfa=None):
     header = [
-        "-- AI 模拟面试服务：MySQL 8.4 首次启动基础数据",
+        "-- 天天AI面试服务：MySQL 8.4 首次启动基础数据",
         "-- 先完成 ai_interview_mysql.sql 建表或 alembic upgrade head，再导入本文件。",
         "-- 生成器：python -m scripts.export_initial_data_sql；使用方法见 docs/initial-data.md。",
         "-- 共享模板不含凭证；首次导入前在同一连接设置 @bootstrap_admin_password_hash，",

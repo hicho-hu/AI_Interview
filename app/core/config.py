@@ -80,6 +80,15 @@ class Settings(BaseSettings):
     web_base_url: str = "http://127.0.0.1:5173"
     wechat_app_id: str = ""
     wechat_app_secret: str = ""
+    wechat_pay_mch_id: str = ""
+    wechat_pay_app_id: str = ""
+    wechat_pay_app_secret: str = Field("", repr=False)
+    wechat_pay_merchant_serial: str = ""
+    wechat_pay_private_key_path: Optional[Path] = None
+    wechat_pay_api_v3_key: str = Field("", repr=False)
+    wechat_pay_public_key_id: str = ""
+    wechat_pay_public_key_path: Optional[Path] = None
+    wechat_pay_notify_url: str = ""
     aliyun_access_key_id: str = Field("", repr=False)
     aliyun_access_key_secret: str = Field("", repr=False)
     aliyun_ram_role_arn: str = ""

@@ -6,6 +6,7 @@ import tempfile
 import wave
 from datetime import timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 from sqlalchemy import select
 
@@ -224,15 +225,22 @@ class MediaService(Service):
                 data.interview_id and data.duration_ms, "MEDIA_INTERVIEW_REQUIRED", "音视频必须关联面试和时长"
             )
             interview = owned(self.db, Interview, data.interview_id, self.uid)
+            turn = self.db.get(Turn, data.turn_id) if data.turn_id else None
+            require(turn and turn.interview_id == interview.id, "RESOURCE_NOT_FOUND", "轮次不存在", 404)
+            # Native video is exported after the realtime audio answer. Permit its
+            # background upload after the interview closes, without reopening a turn.
+            supplement = (
+                kind == "VIDEO" and turn.answer_asset_id
+                and turn.status == "COMPLETED"
+                and interview.status in ("FINISHING", "COMPLETED", "REPORT_FAILED")
+            )
             require(
-                not interview.deleted_at and interview.status in ("IN_PROGRESS", "PAUSED"),
+                not interview.deleted_at and (interview.status in ("IN_PROGRESS", "PAUSED") or supplement),
                 "INTERVIEW_INVALID_STATE",
                 "当前面试不允许上传",
                 409,
             )
             require(data.turn_id, "MEDIA_TURN_REQUIRED", "音视频必须关联轮次")
-            turn = self.db.get(Turn, data.turn_id)
-            require(turn and turn.interview_id == interview.id, "RESOURCE_NOT_FOUND", "轮次不存在", 404)
         require(
             "/" not in data.filename and "\\" not in data.filename and data.filename not in (".", ".."),
             "MEDIA_INVALID_FILENAME",
@@ -359,6 +367,11 @@ class MediaService(Service):
 
     def complete(self, asset_id, data):
         row = owned(self.db, MediaAsset, asset_id, self.uid)
+        if data.audio_asset_id:
+            from app.db.media_repository import lock_media
+
+            require(row.media_type == "VIDEO" and row.mime_type == "video/mp4", "MEDIA_INVALID_SCOPE", "仅支持单轮 MP4 录像合轨")
+            row = lock_media(self.db, asset_id, self.uid)
         if row.media_type == "RESUME":
             lock_resume_library(self.db, self.uid)
             self.db.refresh(row)
@@ -382,6 +395,29 @@ class MediaService(Service):
         require(
             not data.checksum or data.checksum.lower() == digest, "MEDIA_CHECKSUM_MISMATCH", "SHA256 不一致"
         )
+        staging = None
+        if data.audio_asset_id:
+            from app.providers.video_mux import mux_answer
+
+            require(row.media_type == "VIDEO" and row.mime_type == "video/mp4", "MEDIA_INVALID_SCOPE", "仅支持单轮 MP4 录像合轨")
+            IdentityService(self.rt, self.db, self.uid).require_consents("PRIVACY", "TERMS", "MICROPHONE", "CAMERA")
+            audio = owned(self.db, MediaAsset, data.audio_asset_id, self.uid)
+            require(
+                audio.media_type == "AUDIO" and audio.status == "READY"
+                and not audio.deleted_at and aware(audio.expires_at) > utcnow()
+                and audio.interview_id == row.interview_id and audio.turn_id == row.turn_id,
+                "MEDIA_INVALID_SCOPE", "合轨音频必须属于同一面试轮次且已经上传完成", 409,
+            )
+            interview = owned(self.db, Interview, row.interview_id, self.uid)
+            require(not interview.deleted_at, "RESOURCE_NOT_FOUND", "面试不存在", 404)
+            require(abs(audio.duration_ms - row.duration_ms) <= 1500, "MEDIA_DURATION_MISMATCH", "录像与回答录音时长不匹配")
+            content = mux_answer(content, self.rt.storage.read(audio.object_key), row.duration_ms,
+                                 ffmpeg_bin=self.rt.settings.ffmpeg_bin, ffprobe_bin=self.rt.settings.ffprobe_bin,
+                                 maximum=self.rt.settings.max_upload_bytes)
+            # Never replace an incoming grant or an accepted object. A failed
+            # transaction can retry from the original video with the same ticket.
+            staging = str(Path(row.object_key).parent / (new_id() + ".mp4"))
+            digest = hashlib.sha256(content).hexdigest()
         duration = inspect_media(
             content, row.mime_type, row.media_type, ffprobe_bin=self.rt.settings.ffprobe_bin
         )
@@ -405,7 +441,15 @@ class MediaService(Service):
                 "媒体实际时长与声明不一致",
             )
             row.duration_ms = duration
-        row.object_key = self.rt.storage.finalize(row, head["etag"])
+        target = SimpleNamespace(object_key=staging, mime_type=row.mime_type) if staging else row
+        if staging:
+            self.rt.storage.put(staging, content, row.mime_type)
+            head = self.rt.storage.head(staging)
+        original = row.object_key
+        row.object_key = self.rt.storage.finalize(target, head["etag"])
+        if staging:
+            row.size_bytes = len(content)
+            self.rt.storage.delete(original)
         row.checksum, row.etag, row.status = digest, head["etag"], "READY"
         if row.media_type == "RESUME":
             from app.modules.job_profile.service import ResumeService

@@ -138,6 +138,10 @@ def process_task(rt, task_id):
 def dispatch(rt, db, task, svc):
     args = rt, db, task.user_id, task.request_id
     kind, entity_id = task.event_type, task.aggregate_id
+    if kind == "GENERATE_SHARE_REPORT":
+        from app.modules.sharing.challenge import ShareChallengeService
+
+        return ShareChallengeService(*args).generate_report(entity_id, task.id)
     if kind == "GENERATE_PRACTICE_REPORT":
         from app.modules.question_practice.service import QuestionPracticeService
 
@@ -181,6 +185,10 @@ def dispatch(rt, db, task, svc):
 
 def mark_failed(rt, db, task):
     row = None
+    if task.event_type == "GENERATE_SHARE_REPORT":
+        from app.modules.sharing.challenge import ShareChallengeService
+
+        ShareChallengeService(rt, db, task.user_id, task.request_id).mark_report_failed(task.aggregate_id, task.id)
     if task.event_type == "GENERATE_PRACTICE_REPORT":
         from app.modules.question_practice.service import QuestionPracticeService
 
@@ -221,10 +229,13 @@ def retry_task(rt, db, task, user_id):
     if task.status in ("PENDING", "QUEUED", "RUNNING", "RETRYING", "SUCCEEDED"):
         return {"task_id": task.id, "status": task.status}
     require(task.status == "FAILED", "TASK_INVALID_STATE", "仅失败任务可重试", 409)
-    if task.event_type == "GENERATE_PRACTICE_REPORT":
+    if task.event_type in ("GENERATE_PRACTICE_REPORT", "GENERATE_SHARE_REPORT"):
         from types import SimpleNamespace
 
         from app.db import question_practice_repository as practice_repo
+
+        if task.event_type == "GENERATE_SHARE_REPORT":
+            from app.db import share_challenge_repository as practice_repo
 
         row = practice_repo.owned_session(db, task.aggregate_id, user_id, lock=True)
         require(row["status"] == "REPORT_FAILED" and row["report_task_id"] == task.id,

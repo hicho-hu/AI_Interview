@@ -142,9 +142,11 @@ class PaymentInput(Reason):
     environment: Literal["sandbox", "production"] = "sandbox"
     merchant_id: Text = Field(max_length=120)
     app_id: Text = Field(max_length=120)
-    secret_ref: Text = Field(pattern=r"^(kms|secrets|vault)://[a-zA-Z0-9/_.:-]{3,200}$")
+    secret_ref: Text = Field(pattern=r"^(kms|secrets|vault|env)://[a-zA-Z0-9/_.:-]{3,200}$")
     notify_url: Text = Field(pattern=r"^https://[^\s]{5,450}$")
     enabled: bool = False
+    app_id_bound: bool = False
+    modes: list[Literal["NATIVE", "JSAPI"]] = Field(default_factory=lambda: ["NATIVE", "JSAPI"], min_length=1, max_length=2)
 
 
 class RefundInput(Reason):

@@ -1,5 +1,6 @@
 from sqlalchemy import delete, or_, select, update
 
+from app.core.errors import require
 from app.core.security import new_id, utcnow
 from app.db.entitlement_models import CreditBalance
 from app.db.growth_models import EmailChallenge, UserAccount
@@ -23,7 +24,14 @@ from app.modules.shared import Service
 
 class PrivacyService(Service):
     def request_deletion(self):
-        user = self.db.get(User, self.uid)
+        from app.db.models import Order
+        from app.db.payment_models import PaymentTransaction
+        from app.modules.billing.service import BillingService
+
+        user = BillingService(self.rt, self.db, self.uid).lock_user()
+        pending = self.db.scalar(select(PaymentTransaction.id).join(Order).where(
+            Order.user_id == self.uid, Order.status == "PENDING", PaymentTransaction.status == "PENDING"))
+        require(not pending, "PAYMENT_PENDING", "存在未确认的微信支付，请先到我的订单确认或关闭支付，再申请注销", 409)
         existing = self.db.scalar(
             select(Task)
             .where(Task.user_id == self.uid, Task.event_type == "DELETE_USER")
@@ -37,6 +45,9 @@ class PrivacyService(Service):
         return {"task_id": task.id, "status": "PENDING"}
 
     def erase_interview(self, row):
+        from app.db.share_repository import erase
+
+        erase(self.db, self.uid, row.id)
         row.deleted_at = utcnow()
         row.failure_code = None
         row.config_json = {}
@@ -65,6 +76,9 @@ class PrivacyService(Service):
         self.audit("INTERVIEW_DATA_DELETED", row.id)
 
     def erase_user(self, task_id):
+        from app.db.share_repository import erase
+
+        erase(self.db, self.uid)
         from app.db.question_practice_repository import table
         from app.modules.experience.service import ExperienceService
 
@@ -123,6 +137,14 @@ class PrivacyService(Service):
         from app.db.wechat_repository import scrub_user
 
         request_ids = scrub_user(self.db, self.uid)
+        from app.db.models import Order
+        from app.db.payment_models import PaymentTransaction
+
+        payments = self.db.scalars(select(PaymentTransaction).join(Order).where(Order.user_id == self.uid)).all()
+        for payment in payments:
+            payload = self.decrypt_json(payment.request_encrypted)
+            payload.pop("payer", None)
+            payment.request_encrypted = self.encrypt_json(payload)
         if request_ids:
             from app.db.sms_models import SMSChallenge
 

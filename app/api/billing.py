@@ -1,17 +1,23 @@
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Header, Query, Request
+from fastapi import APIRouter, Depends, Header, Query, Request, Response
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import JSONResponse
 from sqlalchemy import func, select
 
 from app.api.dependencies import current_user, db_session, ok, service
+from app.core.errors import BusinessError, require
 from app.db import product_repository
 from app.db.models import AICallLog, Order, Usage
 from app.db.product_repository import configured, published
 from app.db.repository import owned, page_query
 from app.modules.billing.catalog import default_catalog
 from app.modules.billing.eligibility import eligibility
+from app.modules.billing.payment_policy import development_payment
 from app.modules.billing.service import BillingService
+from app.modules.billing.wechat_pay import WeChatPayments, receive_notification
 from app.schemas.contracts import Envelope, OrderInput
+from app.schemas.payments import WeChatPaymentInput
 
 router = APIRouter(prefix="/billing", tags=["权益与订单"])
 
@@ -49,13 +55,17 @@ def catalog(db, user=None):
 
 @router.get("/products", response_model=Envelope)
 def products(request: Request, db=Depends(db_session, scope="function"), user=Depends(current_user)):
+    methods = service(WeChatPayments, request, db, user).readiness()["methods"]
+    mock = request.app.state.runtime.settings.mock_payment_enabled and not methods
     return ok(
         request,
         {
             "items": catalog(db, user),
-            "payment_enabled": False,
-            "mock_payment_enabled": request.app.state.runtime.settings.mock_payment_enabled,
-            "development_mock_payment": request.app.state.runtime.settings.mock_payment_enabled,
+            "payment_enabled": bool(methods),
+            "wechat_payment_methods": methods,
+            "wechat_test_payment": development_payment(request.app.state.runtime.settings),
+            "mock_payment_enabled": mock,
+            "development_mock_payment": mock,
         },
     )
 
@@ -172,3 +182,37 @@ def refund(
     user=Depends(current_user),
 ):
     return ok(request, service(BillingService, request, db, user).refund(order_id, idempotency_key))
+
+
+@router.post("/orders/{order_id}/wechat-pay", response_model=Envelope)
+def wechat_pay(order_id: str, data: WeChatPaymentInput, request: Request,
+               idempotency_key: str = Header(..., min_length=1, max_length=120),
+               db=Depends(db_session, scope="function"), user=Depends(current_user)):
+    # The immutable per-order payment context supplies idempotency even across new HTTP retry keys.
+    return ok(request, service(WeChatPayments, request, db, user).start(order_id, data))
+
+
+@router.post("/orders/{order_id}/wechat-pay/query", response_model=Envelope)
+def wechat_query(order_id: str, request: Request, db=Depends(db_session, scope="function"), user=Depends(current_user)):
+    return ok(request, service(WeChatPayments, request, db, user).refresh(order_id))
+
+
+@router.post("/orders/{order_id}/wechat-pay/close", response_model=Envelope)
+def wechat_close(order_id: str, request: Request,
+                 idempotency_key: str = Header(..., min_length=1, max_length=120),
+                 db=Depends(db_session, scope="function"), user=Depends(current_user)):
+    return ok(request, service(WeChatPayments, request, db, user).close(order_id))
+
+
+@router.post("/wechat/notify", include_in_schema=False)
+async def wechat_notify(request: Request):
+    try:
+        raw = bytearray()
+        async for chunk in request.stream():
+            raw.extend(chunk)
+            require(len(raw) <= 100_000, "WECHAT_PAY_INVALID_NOTIFY", "支付通知过大", 413)
+        await run_in_threadpool(receive_notification, request.app.state.runtime, request.headers,
+                                bytes(raw), request.state.request_id)
+        return Response(status_code=204)
+    except BusinessError as exc:
+        return JSONResponse({"code": "FAIL", "message": exc.message}, status_code=exc.status)

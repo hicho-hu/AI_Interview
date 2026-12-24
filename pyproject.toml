@@ -1,7 +1,7 @@
 [project]
 name = "ai-interview-backend"
 version = "1.0.0"
-description = "岗位定制化 AI 模拟面试后端"
+description = "天天AI面试：岗位定制化模拟面试后端"
 requires-python = ">=3.9"
 dependencies = [
   "fastapi>=0.121,<0.129", "uvicorn[standard]>=0.30,<0.40",

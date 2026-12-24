@@ -16,7 +16,7 @@ def settings(**overrides):
         "_env_file": None, "sms_mode": "aliyun",
         "sms_aliyun_access_key_id": "sms-test-access-key",
         "sms_aliyun_access_key_secret": "sms-test-access-secret",
-        "sms_sign_name": "AI面试官", "sms_template_code": "SMS_123456",
+        "sms_sign_name": "天天AI面试", "sms_template_code": "SMS_123456",
     }
     return Settings(**{**values, **overrides})
 
@@ -124,13 +124,13 @@ def test_read_only_cloud_checks_all_pages_and_template_variables(monkeypatch):
     def response(request):
         params = request.get_body_params()
         if request.get_action_name() == "QuerySmsSignList":
-            name = "另一个签名" if params["PageIndex"] == 1 else "AI面试官"
+            name = "另一个签名" if params["PageIndex"] == 1 else "天天AI面试"
             return {"Code": "OK", "TotalCount": 2,
                     "SmsSignList": [{"SignName": name, "AuditStatus": "AUDIT_STATE_PASS"}]}
         return {"Code": "OK", "TotalCount": 1, "SmsTemplateList": [{
             "TemplateCode": "SMS_123456", "TemplateName": "验证码", "OuterTemplateType": 0,
             "AuditStatus": "AUDIT_STATE_PASS", "TemplateContent": "验证码${code}，有效期${min}分钟。",
-            "SignatureName": "AI面试官",
+            "SignatureName": "天天AI面试",
         }]}
     calls, _ = fake_client(monkeypatch, response)
     result = SMSService(settings(sms_template_params={"min": "5"})).status(probe=True)

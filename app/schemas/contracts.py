@@ -77,6 +77,9 @@ class UploadInput(DTO):
 class UploadComplete(DTO):
     etag: Optional[str] = Field(None, max_length=128)
     checksum: Optional[str] = Field(None, pattern="^[a-fA-F0-9]{64}$")
+    audio_asset_id: Optional[str] = Field(
+        None, max_length=36, description="小程序无声录像合轨所用音频资产，必须属于同一用户、面试和轮次"
+    )
 
 
 class Answer(DTO):

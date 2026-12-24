@@ -111,7 +111,7 @@ def render(data):
         "_qb_20261118_origin",
     )
     sql = [
-        f"""-- AI面试官：2026-11-18 公司/岗位关联与审核结果更新 SQL（MySQL 8.4）。
+        f"""-- 天天AI面试：2026-11-18 公司/岗位关联与审核结果更新 SQL（MySQL 8.4）。
 -- 适用版本：i8d2f0a14637；先执行 update_20261118_question_catalog_mysql.sql 或 Alembic 迁移。
 -- 当前快照：{len(data["questions"])} 道题，{len(data["company_links"])} 条公司关联，{len(data["entries"])} 条来源索引，{len(data["sources"])} 个采集来源。
 -- 用 normalized_hash、公司 code、岗位 code、来源 source_url_hash 匹配，兼容各环境不同的 UUID。

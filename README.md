@@ -1,4 +1,4 @@
-# AI面试官后端
+# 天天AI面试后端
 
 语音/视频连续面试新增：即时执行回答、SSE 流式追问、Qwen 实时字幕、24 kHz PCM 语音首包播放及整场 WebVTT 字幕保存。协议、恢复策略及配置见 [低延迟面试](docs/live-conversation.md)。
 
@@ -16,6 +16,8 @@
 cd /Users/huichao/PycharmProjects/AI_Interview
 .venv/bin/python -m scripts.start_local
 ```
+
+本地启动脚本的 API 监听 `0.0.0.0:8000`，Web 可使用 `localhost:8000`，同一局域网内的小程序真机使用电脑的局域网 IP 和 `8000` 端口。电脑网络或 IP 变化时，需要同步更新小程序开发服务地址。
 
 脚本检查 FFmpeg/FFprobe、MySQL、Redis，未运行时尝试启动本机 MacPorts MySQL 和已安装的 Redis，自动执行 Alembic 迁移，并等待 API 就绪和 Worker 响应。启动 MySQL 可能提示输入本机管理员密码。重复执行会复用已记录且身份匹配的应用进程；日志在 `var/logs/`，PID 在 `var/run/services.json`。脚本读取当前 `.env`，支持所有环境，服务在关闭终端后继续运行。
 
@@ -139,3 +141,5 @@ OCR、实时音视频/数字人、报告 PDF 导出、成长曲线是原文档�
 问题反馈支持右侧常驻浮窗、匿名提交与真实UID关联；管台提供分类筛选和三种处理状态。部署与增量SQL见 [问题反馈中心](docs/feedback-center.md)。
 
 2026-12-13 本次主网上线的配置增量、按版本执行的SQL、短信初始化和9.9元新手体验包上架步骤，见 [发布说明](docs/releases/20261213/README.md)；可下载 [完整发布资料包](docs/releases/ai-interview-mainnet-20261213.zip)。
+
+微信Native扫码与小程序JSAPI支付、配置及部署说明见 [微信支付接入](docs/wechat-pay.md)。

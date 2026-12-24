@@ -74,7 +74,7 @@ def render_bootstrap_sql():
     head = ScriptDirectory.from_config(Config(str(ROOT / "alembic.ini"))).get_current_head()
     statements.append(seed_statement() + ";")
     statements.append(f"INSERT INTO alembic_version (version_num) VALUES ('{head}');")
-    header = f"""-- AI 模拟面试服务：MySQL 8.4 全新建库 SQL（含中文表注释和全部字段注释）
+    header = f"""-- 天天AI面试服务：MySQL 8.4 全新建库 SQL（含中文表注释和全部字段注释）
 -- 当前结构对应 Alembic 版本 {head}，包含 {len(Base.metadata.tables)} 张业务表和 1 张迁移版本表。
 -- 仅在空数据库中执行；已有数据库请使用 alembic upgrade head；不要直接执行本建库 SQL。
 -- 不包含业务数据或凭证；ID、状态及时间等 ORM 客户端默认值由应用写入。
@@ -141,7 +141,7 @@ def render_comments_sql(connection=None):
     statements.append(
         f"UPDATE alembic_version SET version_num='{COMMENTS_HEAD}' WHERE version_num='{COMMENTS_BASE}';"
     )
-    header = f"""-- AI 模拟面试服务：现有数据库字段/表注释增量更新 SQL
+    header = f"""-- 天天AI面试服务：现有数据库字段/表注释增量更新 SQL
 -- 适用结构：Alembic {COMMENTS_BASE}；执行后登记为 {COMMENTS_HEAD}。
 -- 仅修改 COMMENT，不删除表、不改变业务记录，不改字段类型、可空性、默认值、索引或外键。
 -- MODIFY COLUMN 需要完整字段定义，本文件保留原结构定义；不会使用业务数据 UPDATE。
@@ -263,6 +263,26 @@ def render_wechat_sql():
         "SET NAMES utf8mb4;\n\n" + output.getvalue())
 
 
+def render_wechat_pay_sql():
+    output = io.StringIO()
+    config = Config(str(ROOT / "alembic.ini"), output_buffer=output)
+    config.attributes["database_url"] = "mysql+pymysql://placeholder:placeholder@localhost/placeholder"
+    command.upgrade(config, "q6fa829ce15:r7bc630ea21", sql=True)
+    return normalize_sql("-- 2026-12-22 微信支付：q6fa829ce15 -> r7bc630ea21。\n"
+        "-- 新增支付幂等上下文；无商户私钥、API v3密钥或用户业务数据。\n"
+        "-- 与Alembic upgrade head二选一；MySQL DDL隐式提交，执行前备份。\nSET NAMES utf8mb4;\n\n" + output.getvalue())
+
+
+def render_sharing_sql():
+    output = io.StringIO()
+    config = Config(str(ROOT / "alembic.ini"), output_buffer=output)
+    config.attributes["database_url"] = "mysql+pymysql://placeholder:placeholder@localhost/placeholder"
+    command.upgrade(config, "r7bc630ea21:s8cd741fb32", sql=True)
+    return normalize_sql("-- 2026-12-24 小程序六类分享与转化：r7bc630ea21 -> s8cd741fb32。\n"
+        "-- 新增分享快照、独立访问、转化、挑战会话、好友建议五表；全部含中文注释。\n"
+        "-- 不含用户数据或密钥。与Alembic upgrade head二选一；执行前备份。\nSET NAMES utf8mb4;\n\n" + output.getvalue())
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -282,6 +302,8 @@ def main():
             "sms-accounts",
             "feedback-center",
             "wechat-accounts",
+            "wechat-pay",
+            "mini-sharing",
         ],
         default="bootstrap",
     )
@@ -317,6 +339,8 @@ def main():
         "sms-accounts": render_sms_sql(),
         "feedback-center": render_feedback_sql(),
         "wechat-accounts": render_wechat_sql(),
+        "wechat-pay": render_wechat_pay_sql(),
+        "mini-sharing": render_sharing_sql(),
     }
     print(
         json.dumps(artifacts, ensure_ascii=False) if args.json else artifacts[args.kind],

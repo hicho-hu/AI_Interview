@@ -17,6 +17,7 @@ celery_app.conf.update(
         "outbox-pump": {"task": "outbox.pump", "schedule": 2.0},
         "media-retention": {"task": "media.cleanup", "schedule": 3600.0},
         "interview-timeout": {"task": "interview.timeout", "schedule": 30.0},
+        "wechat-payment-reconcile": {"task": "payment.reconcile", "schedule": 60.0, "options": {"expires": 60}},
         "question-bank-weekly": {
             "task": "question-bank.crawl-enabled",
             "schedule": crontab(day_of_week="sun", hour=3, minute=0),
@@ -97,6 +98,18 @@ def expire():
     rt = Runtime(settings)
     try:
         expire_interviews(rt)
+    finally:
+        rt.db.engine.dispose()
+
+
+@celery_app.task(name="payment.reconcile", ignore_result=True)
+def reconcile_wechat_payments():
+    from app.modules.billing.wechat_pay import reconcile_pending
+    from app.runtime import Runtime
+
+    rt = Runtime(settings)
+    try:
+        return reconcile_pending(rt)
     finally:
         rt.db.engine.dispose()
 

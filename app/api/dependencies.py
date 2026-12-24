@@ -46,6 +46,9 @@ def admin_user(request: Request, db=Depends(db_session, scope="function"), autho
     require(authorization.startswith("Bearer "), "ADMIN_UNAUTHORIZED", "请登录管理后台", 401)
     admin, _ = AdminAuth(request.app.state.runtime, db, request).authenticate(authorization[7:])
     permission = (
+        "growth:read"
+        if "/admin/shares/" in request.url.path
+        else
         "user:update"
         if "/feedback/" in request.url.path
         else "ai:read"

@@ -20,6 +20,8 @@ from app.schemas.question_practice import PracticeFollowup, PracticeReport
 
 
 class QuestionPracticeService(Service):
+    repo = repo
+    report_event = "GENERATE_PRACTICE_REPORT"
     def entitlements(self):
         return PracticeEntitlements(self.rt, self.db, self.uid, self.rid)
 
@@ -113,7 +115,7 @@ class QuestionPracticeService(Service):
             )
             IdentityService(self.rt, self.db, self.uid).require_consents("PRIVACY", "TERMS", "AI_PROCESSING")
             self.entitlements().unlock(data.question_id)
-            table = repo.table("question_practice_sessions")
+            table = self.repo.table("question_practice_sessions")
             active = (
                 self.db.execute(
                     select(table)
@@ -156,7 +158,7 @@ class QuestionPracticeService(Service):
                 )
             )
             self.audit("QUESTION_PRACTICE_STARTED", sid)
-            return self.view(repo.owned_session(self.db, sid, self.uid))
+            return self.view(self.repo.owned_session(self.db, sid, self.uid))
 
         return self.idem("practice:start", key, data.model_dump(), create)
 
@@ -189,7 +191,7 @@ class QuestionPracticeService(Service):
         return turns[-1]
 
     def transcribe(self, sid, data, key):
-        row = repo.owned_session(self.db, sid, self.uid, lock=True)
+        row = self.repo.owned_session(self.db, sid, self.uid, lock=True)
 
         def recognize():
             content = self.decrypt_json(row["content_encrypted"])
@@ -220,9 +222,9 @@ class QuestionPracticeService(Service):
             )
             content["transcripts"][asset.id] = result
             self.db.execute(
-                repo.table("question_practice_sessions")
+                self.repo.table("question_practice_sessions")
                 .update()
-                .where(repo.table("question_practice_sessions").c.id == sid)
+                .where(self.repo.table("question_practice_sessions").c.id == sid)
                 .values(content_encrypted=self.encrypt_json(content), updated_at=utcnow())
             )
             return result
@@ -235,7 +237,7 @@ class QuestionPracticeService(Service):
         )
 
     def save_content(self, sid, content):
-        table = repo.table("question_practice_sessions")
+        table = self.repo.table("question_practice_sessions")
         self.db.execute(
             table.update()
             .where(table.c.id == sid)
@@ -248,8 +250,8 @@ class QuestionPracticeService(Service):
             return
         state = SimpleNamespace(status=row["status"])
         transition(state, "FINISHING")
-        task = self.task("GENERATE_PRACTICE_REPORT", row["id"])
-        table = repo.table("question_practice_sessions")
+        task = self.task(self.report_event, row["id"])
+        table = self.repo.table("question_practice_sessions")
         self.db.execute(table.update().where(table.c.id == row["id"]).values(status=state.status,
             report_task_id=task.id, content_encrypted=self.encrypt_json(content), updated_at=utcnow()))
         self.audit("PRACTICE_REPORT_QUEUED", row["id"])
@@ -257,7 +259,7 @@ class QuestionPracticeService(Service):
     def generate_report(self, sid, task_id):
         # The outbox task lock serializes workers. Keep the session readable and
         # allow experience ratings while the remote model is generating its review.
-        row = repo.owned_session(self.db, sid, self.uid)
+        row = self.repo.owned_session(self.db, sid, self.uid)
         if row["status"] == "CANCELLED" or row.get("report_task_id") != task_id:
             return {"ignored": True}
         if row["status"] == "COMPLETED":
@@ -313,8 +315,9 @@ class QuestionPracticeService(Service):
         report["overall_score"] = round(sum(scores) / len(scores), 1) if scores else None
         report["disclaimer"] = "评分仅供训练参考，不代表招聘方评价或录用概率。"
         report["evaluation_version"] = "2.0"
+        report["is_mock"] = self.rt.settings.provider_mode == "mock"
         transition(state, "COMPLETED")
-        table = repo.table("question_practice_sessions")
+        table = self.repo.table("question_practice_sessions")
         saved = self.db.execute(
             table.update()
             .where(table.c.id == row["id"], table.c.user_id == self.uid,
@@ -333,36 +336,36 @@ class QuestionPracticeService(Service):
         return {"session_id": sid, "status": "COMPLETED"}
 
     def mark_report_failed(self, sid, task_id):
-        row = repo.owned_session(self.db, sid, self.uid, lock=True)
+        row = self.repo.owned_session(self.db, sid, self.uid, lock=True)
         if row["status"] == "FINISHING" and row.get("report_task_id") == task_id:
             state = SimpleNamespace(status=row["status"])
             transition(state, "REPORT_FAILED")
-            table = repo.table("question_practice_sessions")
+            table = self.repo.table("question_practice_sessions")
             self.db.execute(table.update().where(table.c.id == sid).values(status=state.status, updated_at=utcnow()))
 
     def retry_report(self, sid, key):
         from app.workers.processor import retry_task
 
-        row = repo.owned_session(self.db, sid, self.uid, lock=True)
+        row = self.repo.owned_session(self.db, sid, self.uid, lock=True)
         def retry():
             if row["status"] == "REPORT_FAILED":
                 task = owned(self.db, Task, row["report_task_id"], self.uid)
                 retry_task(self.rt, self.db, task, self.uid)
-            return self.view(repo.owned_session(self.db, sid, self.uid))
+            return self.view(self.repo.owned_session(self.db, sid, self.uid))
         return self.idem(f"practice:report-retry:{sid}", key, {}, retry)
 
     def regenerate_report(self, sid, key):
-        row = repo.owned_session(self.db, sid, self.uid, lock=True)
+        row = self.repo.owned_session(self.db, sid, self.uid, lock=True)
         def regenerate():
             require(row["status"] in ("COMPLETED", "FINISHING"), "PRACTICE_INVALID_STATE", "当前复盘不可重新生成", 409)
             if row["status"] == "COMPLETED":
                 IdentityService(self.rt, self.db, self.uid).require_consents("PRIVACY", "TERMS", "AI_PROCESSING")
                 self.complete(row, self.decrypt_json(row["content_encrypted"]))
-            return self.view(repo.owned_session(self.db, sid, self.uid))
+            return self.view(self.repo.owned_session(self.db, sid, self.uid))
         return self.idem(f"practice:report-regenerate:{sid}", key, {}, regenerate)
 
     def answer(self, sid, data, key):
-        row = repo.owned_session(self.db, sid, self.uid, lock=True)
+        row = self.repo.owned_session(self.db, sid, self.uid, lock=True)
 
         def submit():
             IdentityService(self.rt, self.db, self.uid).require_consents("PRIVACY", "TERMS", "AI_PROCESSING")
@@ -411,12 +414,12 @@ class QuestionPracticeService(Service):
                 )
                 self.save_content(sid, content)
             self.audit("QUESTION_PRACTICE_ANSWERED", sid)
-            return self.view(repo.owned_session(self.db, sid, self.uid))
+            return self.view(self.repo.owned_session(self.db, sid, self.uid))
 
         return self.idem(f"practice:answer:{sid}", key, data.model_dump(), submit)
 
     def finish(self, sid, key):
-        row = repo.owned_session(self.db, sid, self.uid, lock=True)
+        row = self.repo.owned_session(self.db, sid, self.uid, lock=True)
 
         def finish_once():
             if row["status"] != "COMPLETED":
@@ -424,6 +427,6 @@ class QuestionPracticeService(Service):
                     "PRIVACY", "TERMS", "AI_PROCESSING"
                 )
                 self.complete(row, self.decrypt_json(row["content_encrypted"]))
-            return self.view(repo.owned_session(self.db, sid, self.uid))
+            return self.view(self.repo.owned_session(self.db, sid, self.uid))
 
         return self.idem(f"practice:finish:{sid}", key, {}, finish_once)

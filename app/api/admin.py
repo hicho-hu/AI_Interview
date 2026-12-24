@@ -729,6 +729,8 @@ def payment(
     dependencies=[Depends(access("payment:write"))],
 )
 def validate_payment(request: Request, channel: str, service=Depends(svc)):
+    from app.modules.billing.wechat_pay import WeChatPayments
+
     require(channel in ("WECHAT", "ALIPAY"), "INVALID_CHANNEL", "渠道不存在", 404)
     configured = any(p["channel"] == channel for p in service.payments()["items"])
     service.audit("PAYMENT_VALIDATED", channel)
@@ -736,8 +738,9 @@ def validate_payment(request: Request, channel: str, service=Depends(svc)):
         request,
         {
             "configured": configured,
-            "adapter_ready": False,
-            "message": "真实渠道适配器未配置；当前仅能校验配置是否存在",
+            **(WeChatPayments(service.rt, service.db).readiness() if channel == "WECHAT" else {"adapter_ready": False}),
+            "message": "已检查本机密钥、回调及绑定声明；不会发起扣款，不代表微信已确认绑定"
+                if channel == "WECHAT" else "支付宝适配器尚未配置",
         },
     )
 

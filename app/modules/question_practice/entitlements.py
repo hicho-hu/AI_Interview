@@ -38,6 +38,9 @@ class PracticeEntitlements(Service):
         rules = self.rules()
         membership = MembershipService(self.rt, self.db, self.uid).view()
         unlocked = repo.unlocked_ids(self.db, self.uid)
+        from app.db.share_repository import challenge_count
+
+        used = len(unlocked) + challenge_count(self.db, self.uid)
         reward = repo.reward_total(self.db, self.uid)
         return {
             "membership": membership,
@@ -45,8 +48,8 @@ class PracticeEntitlements(Service):
             "unlimited": membership["active"] and rules["vip_all_questions"],
             "base_limit": rules["free_question_limit"],
             "reward_unlocks": reward,
-            "unlocked_count": len(unlocked),
-            "remaining_unlocks": max(0, rules["free_question_limit"] + reward - len(unlocked)),
+            "unlocked_count": used,
+            "remaining_unlocks": max(0, rules["free_question_limit"] + reward - used),
         }
 
     def unlock(self, qid):

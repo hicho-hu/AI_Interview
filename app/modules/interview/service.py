@@ -134,6 +134,7 @@ class InterviewService(Service):
 
         return {
             "streaming_answers": row.mode != "TEXT",
+            "native_video_mux": True,
             "live_transcription": bool(endpoint(self.rt.settings)),
         }
 
@@ -142,6 +143,9 @@ class InterviewService(Service):
             transition(row, "IN_PROGRESS")
             row.started_at = utcnow()
             BillingService(self.rt, self.db, self.uid).settle(row.id, True)
+            from app.modules.sharing.service import ShareService
+
+            ShareService(self.rt, self.db, self.uid).on_interview(row)
             self.audit("INTERVIEW_STARTED", row.id)
         require(row.status == "IN_PROGRESS", "INTERVIEW_INVALID_STATE", "面试尚未就绪或已结束", 409)
         return self.view(row)

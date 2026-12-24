@@ -1,0 +1,28 @@
+{
+  "host": "rm-bp14m1n3w6h7j73d93o.mysql.rds.aliyuncs.com",
+  "database": "ai_interview",
+  "before": "p5e9a718bd04",
+  "target": "s8cd741fb32",
+  "missing_tables": [
+    "payment_transactions",
+    "share_challenges",
+    "share_conversions",
+    "share_links",
+    "share_replies",
+    "share_visits",
+    "wechat_identities",
+    "wechat_login_requests"
+  ],
+  "applied": true,
+  "after": "s8cd741fb32",
+  "verified_new_tables": [
+    "payment_transactions",
+    "share_challenges",
+    "share_conversions",
+    "share_links",
+    "share_replies",
+    "share_visits",
+    "wechat_identities",
+    "wechat_login_requests"
+  ]
+}

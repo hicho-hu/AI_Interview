@@ -1,5 +1,5 @@
--- AI 模拟面试服务：MySQL 8.4 全新建库 SQL（含中文表注释和全部字段注释）
--- 当前结构对应 Alembic 版本 q6fa829ce15，包含 67 张业务表和 1 张迁移版本表。
+-- 天天AI面试服务：MySQL 8.4 全新建库 SQL（含中文表注释和全部字段注释）
+-- 当前结构对应 Alembic 版本 s8cd741fb32，包含 73 张业务表和 1 张迁移版本表。
 -- 仅在空数据库中执行；已有数据库请使用 alembic upgrade head；不要直接执行本建库 SQL。
 -- 不包含业务数据或凭证；ID、状态及时间等 ORM 客户端默认值由应用写入。
 -- 示例：mysql --default-character-set=utf8mb4 -h 127.0.0.1 -u root AI_Interview < docs/sql/ai_interview_mysql.sql
@@ -74,7 +74,7 @@ CREATE TABLE payment_channel_configs (
     version INTEGER NOT NULL COMMENT '配置版本号',
     PRIMARY KEY (id),
     CONSTRAINT uq_payment_channel_environment UNIQUE (channel, environment)
-)ENGINE=InnoDB CHARSET=utf8mb4 COMMENT='支付配置元数据；只保存密钥托管引用，真实适配器另行接入' COLLATE utf8mb4_0900_bin;
+)ENGINE=InnoDB CHARSET=utf8mb4 COMMENT='支付渠道配置元数据；微信Native及JSAPI配置加密保存，真实密钥仅保存在服务器环境或Secret文件' COLLATE utf8mb4_0900_bin;
 
 CREATE INDEX ix_payment_channel_configs_created_at ON payment_channel_configs (created_at);
 
@@ -588,6 +588,27 @@ CREATE TABLE referral_registrations (
 
 CREATE INDEX ix_referral_inviter_version ON referral_registrations (inviter_id, config_version);
 
+CREATE TABLE share_links (
+    id VARCHAR(36) NOT NULL COMMENT '业务记录ID（UUID）',
+    created_at DATETIME(6) NOT NULL COMMENT '创建时间（UTC）',
+    updated_at DATETIME(6) NOT NULL COMMENT '更新时间（UTC）',
+    user_id BIGINT NOT NULL COMMENT '所属用户数字ID，关联users.id',
+    token VARCHAR(32) NOT NULL COMMENT '公开分享凭证，仅用于访问白名单快照；小程序码scene参数',
+    scene VARCHAR(20) NOT NULL COMMENT '场景：INVITE邀请、REPORT报告、CHALLENGE同题挑战、BANK题库、ACHIEVEMENT成长、HELP求助',
+    source_id VARCHAR(36) COMMENT '私有来源面试或题库ID，仅供owner管理，不返回公开端',
+    snapshot_encrypted LONGTEXT NOT NULL COMMENT '用户确认的公开快照密文，不包含简历、公司、原始回答或私有资源地址',
+    question_hash VARCHAR(64) COMMENT '通用题目内容摘要，用于跨分享去重及计算非VIP解锁次数',
+    status VARCHAR(16) NOT NULL COMMENT '状态：ACTIVE可访问、REVOKED已撤回',
+    expires_at DATETIME(6) NOT NULL COMMENT '公开链接有效期（UTC），默认30天',
+    PRIMARY KEY (id),
+    FOREIGN KEY(user_id) REFERENCES users (id),
+    UNIQUE (token)
+)ENGINE=InnoDB CHARSET=utf8mb4 COMMENT='小程序六类分享的可撤回、可过期的最小化公开快照' COLLATE utf8mb4_0900_bin;
+
+CREATE INDEX ix_share_links_scene ON share_links (scene);
+
+CREATE INDEX ix_share_links_user_id ON share_links (user_id);
+
 CREATE TABLE sms_channels (
     id VARCHAR(36) NOT NULL COMMENT '记录ID：通道固定default，其余为UUID',
     created_at DATETIME(6) NOT NULL COMMENT '创建时间（UTC）',
@@ -718,6 +739,31 @@ CREATE TABLE order_product_snapshots (
 )ENGINE=InnoDB CHARSET=utf8mb4 COMMENT='订单创建时固化的商品价格和权益快照，发布新价不改历史订单' COLLATE utf8mb4_0900_bin;
 
 CREATE INDEX ix_order_product_snapshots_created_at ON order_product_snapshots (created_at);
+
+CREATE TABLE payment_transactions (
+    id VARCHAR(36) NOT NULL COMMENT '支付记录ID，UUID',
+    created_at DATETIME(6) NOT NULL COMMENT '创建时间（UTC）',
+    updated_at DATETIME(6) NOT NULL COMMENT '更新时间（UTC）',
+    order_id VARCHAR(36) NOT NULL COMMENT '本系统订单ID，唯一关联orders.id；一笔订单固定一种支付方式',
+    out_trade_no VARCHAR(32) NOT NULL COMMENT '微信商户订单号，由订单UUID去连字符确定性生成，唯一且重试不变',
+    method VARCHAR(16) NOT NULL COMMENT '微信支付方式：NATIVE=网页扫码，JSAPI=小程序原生支付',
+    merchant_id VARCHAR(32) NOT NULL COMMENT '下单商户号快照，核对回调及主动查单，不随渠道配置变更',
+    app_id VARCHAR(80) NOT NULL COMMENT '下单AppID快照；必须与商户号绑定，JSAPI须与付款人openid所属AppID一致',
+    notify_url VARCHAR(500) NOT NULL COMMENT '下单时公开HTTPS回调地址快照；重试保持不变',
+    description VARCHAR(127) NOT NULL COMMENT '下单商品名称快照，展示于微信账单，最多127字符',
+    amount_minor INTEGER NOT NULL COMMENT '应付金额快照，单位人民币分，必须等于orders.amount_minor',
+    currency VARCHAR(3) NOT NULL COMMENT '支付币种快照，固定CNY',
+    status VARCHAR(16) NOT NULL COMMENT '状态：PENDING=待确认，SUCCEEDED=已支付到账，CLOSED=微信已确认关闭',
+    request_encrypted LONGTEXT NOT NULL COMMENT '固定下单请求密文；JSAPI付款人openid仅加密保存，不向其他用户提供',
+    result_encrypted LONGTEXT COMMENT '预支付结果密文，仅保存二维码链接或prepay_id，不保存密钥或原始回调',
+    expires_at DATETIME(6) NOT NULL COMMENT '本次支付到期时间（UTC），创建后30分钟；到期不自行认定支付失败',
+    transaction_id VARCHAR(64) COMMENT '微信支付交易号；回调或主动查单验签并核对后保存，唯一',
+    PRIMARY KEY (id),
+    UNIQUE (order_id),
+    FOREIGN KEY(order_id) REFERENCES orders (id),
+    UNIQUE (out_trade_no),
+    UNIQUE (transaction_id)
+)ENGINE=InnoDB CHARSET=utf8mb4 COMMENT='微信支付API v3交易及幂等上下文；商户私钥和API v3密钥不入库' COLLATE utf8mb4_0900_bin;
 
 CREATE TABLE promotion_attributions (
     id VARCHAR(36) NOT NULL COMMENT '记录唯一标识（UUID）',
@@ -875,6 +921,81 @@ CREATE TABLE refund_requests (
 )ENGINE=InnoDB CHARSET=utf8mb4 COMMENT='全额退款申请及双人审批；到账结果必须由渠道确认' COLLATE utf8mb4_0900_bin;
 
 CREATE INDEX ix_refund_requests_created_at ON refund_requests (created_at);
+
+CREATE TABLE share_challenges (
+    id VARCHAR(36) NOT NULL COMMENT '业务记录ID（UUID）',
+    created_at DATETIME(6) NOT NULL COMMENT '创建时间（UTC）',
+    updated_at DATETIME(6) NOT NULL COMMENT '更新时间（UTC）',
+    user_id BIGINT NOT NULL COMMENT '所属用户数字ID，关联users.id',
+    share_id VARCHAR(36) NOT NULL COMMENT '挑战来源分享ID，关联share_links.id',
+    question_hash VARCHAR(64) NOT NULL COMMENT '通用题目摘要，用于同题去重和非VIP共享解锁额度',
+    question_id VARCHAR(36) COMMENT '题库题目ID；通用挑战题为空',
+    company_id VARCHAR(36) COMMENT '题库公司ID；通用挑战题为空',
+    status VARCHAR(24) NOT NULL COMMENT '统一状态机：IN_PROGRESS作答中、FINISHING复盘中、COMPLETED完成、REPORT_FAILED失败、CANCELLED取消',
+    max_rounds INTEGER NOT NULL COMMENT '本次作答轮数上限，包含首问与追问，1至3轮',
+    content_encrypted LONGTEXT NOT NULL COMMENT '本人的题目、回答及追问密文，不向分享者或其他访客提供',
+    report_encrypted LONGTEXT COMMENT '六维评分与原文证据密文，仅本人可读',
+    report_task_id VARCHAR(36) COMMENT '异步复盘任务ID，关联outbox_tasks.id逻辑关联',
+    completed_at DATETIME(6) COMMENT '挑战完成时间（UTC）',
+    PRIMARY KEY (id),
+    FOREIGN KEY(user_id) REFERENCES users (id),
+    FOREIGN KEY(share_id) REFERENCES share_links (id)
+)ENGINE=InnoDB CHARSET=utf8mb4 COMMENT='分享挑战独立作答，复用三轮追问、证据评分和幂等异步复盘' COLLATE utf8mb4_0900_bin;
+
+CREATE INDEX ix_share_challenges_question_hash ON share_challenges (question_hash);
+
+CREATE INDEX ix_share_challenges_share_id ON share_challenges (share_id);
+
+CREATE INDEX ix_share_challenges_user_id ON share_challenges (user_id);
+
+CREATE TABLE share_conversions (
+    id VARCHAR(36) NOT NULL COMMENT '业务记录ID（UUID）',
+    created_at DATETIME(6) NOT NULL COMMENT '创建时间（UTC）',
+    updated_at DATETIME(6) NOT NULL COMMENT '更新时间（UTC）',
+    share_id VARCHAR(36) NOT NULL COMMENT '归因分享ID，关联share_links.id',
+    user_id BIGINT NOT NULL COMMENT '所属用户数字ID，关联users.id',
+    event VARCHAR(24) NOT NULL COMMENT '转化：REGISTER新增注册、FIRST_INTERVIEW首次模拟面试、FIRST_PAYMENT首次成功支付',
+    resource_id VARCHAR(36) NOT NULL COMMENT '转化对应用户、面试或订单ID，仅管台统计使用',
+    PRIMARY KEY (id),
+    CONSTRAINT uq_share_conversion UNIQUE (user_id, event),
+    FOREIGN KEY(share_id) REFERENCES share_links (id),
+    FOREIGN KEY(user_id) REFERENCES users (id)
+)ENGINE=InnoDB CHARSET=utf8mb4 COMMENT='服务端核验的七日首次触点转化，同一用户每种转化仅计一次' COLLATE utf8mb4_0900_bin;
+
+CREATE INDEX ix_share_conversions_share_id ON share_conversions (share_id);
+
+CREATE INDEX ix_share_conversions_user_id ON share_conversions (user_id);
+
+CREATE TABLE share_replies (
+    id VARCHAR(36) NOT NULL COMMENT '业务记录ID（UUID）',
+    created_at DATETIME(6) NOT NULL COMMENT '创建时间（UTC）',
+    updated_at DATETIME(6) NOT NULL COMMENT '更新时间（UTC）',
+    share_id VARCHAR(36) NOT NULL COMMENT '求助分享ID，关联share_links.id',
+    visitor_hash VARCHAR(64) NOT NULL COMMENT '提交访客随机标识摘要，用于去重，不提供给其他访客',
+    content_encrypted LONGTEXT NOT NULL COMMENT '好友建议密文，仅分享人可查阅，不公开展示',
+    PRIMARY KEY (id),
+    CONSTRAINT uq_share_reply UNIQUE (share_id, visitor_hash),
+    FOREIGN KEY(share_id) REFERENCES share_links (id)
+)ENGINE=InnoDB CHARSET=utf8mb4 COMMENT='面试求助的好友文字建议，匿名可提交，同一访客每题一条可更新' COLLATE utf8mb4_0900_bin;
+
+CREATE INDEX ix_share_replies_share_id ON share_replies (share_id);
+
+CREATE TABLE share_visits (
+    id VARCHAR(36) NOT NULL COMMENT '业务记录ID（UUID）',
+    created_at DATETIME(6) NOT NULL COMMENT '创建时间（UTC）',
+    updated_at DATETIME(6) NOT NULL COMMENT '更新时间（UTC）',
+    share_id VARCHAR(36) NOT NULL COMMENT '访问的分享ID，关联share_links.id',
+    visitor_hash VARCHAR(64) NOT NULL COMMENT '客户端随机访客标识的服务端摘要，不采集手机号或设备指纹',
+    user_id BIGINT COMMENT '登录后的访问者ID，关联users.id；匿名时为空',
+    PRIMARY KEY (id),
+    CONSTRAINT uq_share_visitor UNIQUE (share_id, visitor_hash),
+    FOREIGN KEY(share_id) REFERENCES share_links (id),
+    FOREIGN KEY(user_id) REFERENCES users (id)
+)ENGINE=InnoDB CHARSET=utf8mb4 COMMENT='分享独立访问记录；同一分享与匿名标识重复访问不重复计数' COLLATE utf8mb4_0900_bin;
+
+CREATE INDEX ix_share_visits_share_id ON share_visits (share_id);
+
+CREATE INDEX ix_share_visits_user_id ON share_visits (user_id);
 
 CREATE TABLE sms_challenges (
     id VARCHAR(36) NOT NULL COMMENT '记录ID：通道固定default，其余为UUID',
@@ -1282,4 +1403,4 @@ INSERT INTO sms_channels (id, created_at, updated_at, enabled, assets) VALUES ('
 
 INSERT INTO user_uid_sequences (name, next_uid) SELECT 'users', COALESCE(MAX(uid) + 1, 10000000) FROM users HAVING NOT EXISTS (SELECT 1 FROM user_uid_sequences WHERE name = 'users');
 
-INSERT INTO alembic_version (version_num) VALUES ('q6fa829ce15');
+INSERT INTO alembic_version (version_num) VALUES ('s8cd741fb32');

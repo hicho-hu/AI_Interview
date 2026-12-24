@@ -4,6 +4,7 @@ from sqlalchemy.orm import registry
 
 from app.db.admin_schema_v1 import define_tables
 from app.db.entitlement_schema_v1 import product_credits_column
+from app.db.payment_schema_v1 import apply_channel_comments
 from app.db.product_eligibility_schema_v1 import columns as eligibility_columns
 from app.db.question_practice_schema_v1 import vip_days_column
 
@@ -12,6 +13,7 @@ mapper_registry = registry()
 
 def register(metadata):
     names = define_tables(metadata)
+    apply_channel_comments(metadata)
     metadata.tables["product_skus"].append_column(product_credits_column())
     metadata.tables["product_skus"].append_column(vip_days_column())
     for column in eligibility_columns():

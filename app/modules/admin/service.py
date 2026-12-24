@@ -336,13 +336,15 @@ class AdminService(Service):
         return fields(row, PRODUCT_FIELDS)
 
     def payment(self, channel, data):
+        from app.providers.wechat_pay import WeChatPayProvider
+
         require(channel in ("WECHAT", "ALIPAY"), "INVALID_CHANNEL", "渠道不存在", 404)
-        require(
-            not data.enabled,
-            "PAYMENT_NOT_CONFIGURED",
-            "真实支付适配器未配置，当前仅可保存关闭状态的配置",
-            409,
-        )
+        if data.enabled:
+            ready = WeChatPayProvider(self.rt.settings, data.model_dump()).readiness()
+            require(channel == "WECHAT" and data.environment == "production" and ready["adapter_ready"],
+                    "PAYMENT_NOT_CONFIGURED", "开启前须完成微信商户绑定、正式回调与支付密钥配置", 409)
+            require("JSAPI" not in data.modes or self.rt.settings.wechat_pay_app_secret,
+                    "PAYMENT_NOT_CONFIGURED", "小程序支付还需配置对应AppSecret", 409)
         config = self.db.scalar(
             select(PaymentConfig)
             .where(PaymentConfig.channel == channel, PaymentConfig.environment == data.environment)
@@ -358,7 +360,10 @@ class AdminService(Service):
         return fields(config, "id channel environment enabled version")
 
     def payments(self):
+        from app.modules.billing.wechat_pay import WeChatPayments
+
         rows = self.db.scalars(select(PaymentConfig)).all()
+        wechat = WeChatPayments(self.rt, self.db)
         return {
             "items": [
                 {
@@ -371,7 +376,9 @@ class AdminService(Service):
                 }
                 for r in rows
             ],
-            "adapter_ready": False,
+            "adapter_ready": wechat.readiness()["adapter_ready"],
+            "wechat": wechat.readiness(),
+            "wechat_defaults": {**wechat.configuration(), "environment": "production"},
         }
 
     def refund(self, data):

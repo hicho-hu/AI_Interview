@@ -28,6 +28,7 @@ from app.api import (
     question_bank,
     question_practice,
     question_sync,
+    sharing,
     sms,
 )
 from app.api.v1 import storage as cloud_storage
@@ -62,7 +63,7 @@ def create_app(settings=None, runtime=None):
             rt.db.engine.dispose()
 
     app = FastAPI(
-        title="AI面试官后端",
+        title="天天AI面试后端",
         version="1.0.0",
         lifespan=lifespan,
         description="岗位/简历/面试/语音/视频/报告/权益。默认开发环境使用明确标识的模拟 AI。",
@@ -183,6 +184,7 @@ def create_app(settings=None, runtime=None):
         question_practice.router,
         question_sync.router,
         sms.router,
+        sharing.router,
         sms.admin_router,
         feedback.router,
         feedback.admin_router,

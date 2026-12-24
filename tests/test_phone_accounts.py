@@ -24,10 +24,10 @@ def sms(client, monkeypatch):
     runtime = client.app.state.runtime
     runtime.settings.sms_aliyun_access_key_id = "sms-private-key"
     runtime.settings.sms_aliyun_access_key_secret = "sms-private-secret"
-    assets = {"signatures": [{"SignName": "AI面试官", "AuditStatus": "AUDIT_STATE_PASS"}],
+    assets = {"signatures": [{"SignName": "天天AI面试", "AuditStatus": "AUDIT_STATE_PASS"}],
               "templates": [{"TemplateCode": f"SMS_{index}", "TemplateName": name,
                   "AuditStatus": "AUDIT_STATE_PASS", "OuterTemplateType": 0,
-                  "SignatureName": "AI面试官", "TemplateContent": "验证码${code}，5分钟内有效。"}
+                  "SignatureName": "天天AI面试", "TemplateContent": "验证码${code}，5分钟内有效。"}
                   for index, name in enumerate(PURPOSES.values(), 1)]}
     calls = []
     monkeypatch.setattr("app.providers.sms.AliyunSMS.account_assets", lambda self: copy.deepcopy(assets))

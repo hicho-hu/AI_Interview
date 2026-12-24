@@ -1,0 +1,18 @@
+# Optional overlay for the actual application's Compose file. No private keys belong in the image or repository.
+x-wechat-pay-files: &wechat-pay-files
+  - type: bind
+    source: ${WECHAT_PAY_CERT_DIR:-./var/secrets/wechat-pay}
+    target: /run/secrets/wechat-pay
+    read_only: true
+
+x-wechat-pay-paths: &wechat-pay-paths
+  WECHAT_PAY_PRIVATE_KEY_PATH: /run/secrets/wechat-pay/apiclient_key.pem
+  WECHAT_PAY_PUBLIC_KEY_PATH: /run/secrets/wechat-pay/pub_key.pem
+
+services:
+  api:
+    volumes: *wechat-pay-files
+    environment: *wechat-pay-paths
+  worker:
+    volumes: *wechat-pay-files
+    environment: *wechat-pay-paths
