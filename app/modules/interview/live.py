@@ -21,7 +21,8 @@ def answer_events(rt, uid, interview_id, task_id, request_id):
     def emit(value):
         while not detached.is_set():
             try:
-                events.put({**value, "elapsed_ms": round((time.monotonic() - started) * 1000)}, timeout=0.2)
+                events.put({**value, "response_id": task_id, "interview_id": interview_id,
+                            "elapsed_ms": round((time.monotonic() - started) * 1000)}, timeout=0.2)
                 return
             except queue.Full:
                 continue
@@ -40,7 +41,7 @@ def answer_events(rt, uid, interview_id, task_id, request_id):
     def encode(event):
         return "data: " + json.dumps(event, ensure_ascii=False, default=str) + "\n\n"
 
-    yield encode({"type": "accepted", "task_id": task_id})
+    yield encode({"type": "accepted", "task_id": task_id, "response_id": task_id})
     if not slots.acquire(blocking=False):
         with rt.db.session() as db:
             task = db.get(Task, task_id)

@@ -80,6 +80,7 @@ class UploadComplete(DTO):
     audio_asset_id: Optional[str] = Field(
         None, max_length=36, description="小程序无声录像合轨所用音频资产，必须属于同一用户、面试和轮次"
     )
+    defer_processing: bool = Field(False, description="单轮视频合轨交给异步任务处理，实时问答无需等待")
 
 
 class Answer(DTO):
@@ -89,6 +90,8 @@ class Answer(DTO):
     client_duration_ms: Optional[int] = Field(None, ge=1, le=180000)
     live_transcript_id: Optional[str] = Field(None, max_length=36)
     end_session: bool = False
+    supplement_to_turn_id: Optional[str] = Field(None, max_length=36, description="用户主动补充紧邻上一轮回答，原回答保持独立证据")
+    skip_question: bool = False
 
     @model_validator(mode="after")
     def one_source(self):

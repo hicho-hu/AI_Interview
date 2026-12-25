@@ -309,3 +309,9 @@ from app.db import payment_models, sms_models, wechat_models  # noqa: E402, F401
 from app.db.share_schema_v1 import define as define_sharing  # noqa: E402
 
 define_sharing(Base.metadata)
+
+from app.db.realtime_schema_v1 import TURN_TYPE_COMMENT  # noqa: E402
+from app.db.realtime_schema_v1 import define as define_realtime  # noqa: E402
+
+define_realtime(Base.metadata)
+Turn.__table__.c.turn_type.comment = TURN_TYPE_COMMENT

@@ -225,7 +225,7 @@ def test_live_decision_generates_only_the_next_question_and_keeps_raw_evidence(m
 
     captured = []
 
-    def stream(body):
+    def stream(body, timeout=None):
         captured.append(body)
         return {
             "choices": [

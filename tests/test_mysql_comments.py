@@ -11,11 +11,13 @@ from alembic import command
 from app.db.feedback_schema_v1 import CATEGORY_COMMENT, STATUS_COMMENT, USER_COMMENT
 from app.db.models import Base
 from app.db.numeric_user_keys_v1 import ID_COMMENT, REFERENCES, reference_comment
+from app.db.realtime_schema_v1 import TURN_TYPE_COMMENT
 from app.db.schema_docs_v1 import COLUMN_DOCS, TABLE_COMMENTS, comment_alter_statements
 from scripts.export_schema_sql import render_bootstrap_sql, render_comments_sql
 
 ROOT = Path(__file__).parents[1]
 CURRENT_COMMENTS = {
+    ("interview_turns", "turn_type"): TURN_TYPE_COMMENT,
     ("users", "id"): ID_COMMENT,
     **{(table, column): reference_comment(old) for table, column, _, old in REFERENCES},
     ("feedback", "user_id"): USER_COMMENT,

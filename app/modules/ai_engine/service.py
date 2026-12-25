@@ -229,6 +229,12 @@ class EngineService(Service):
                     turn.id,
                     self.rid,
                 )
+            except BusinessError as exc:
+                if not live_sink.get() or exc.code not in ("AI_PROVIDER_BUSY", "AI_CIRCUIT_OPEN", "AI_OUTPUT_INVALID", "AI_PROVIDER_REJECTED"):
+                    raise
+                output = {"audio_base64": "", "mime_type": "audio/wav"}
+                publish("audio_reset", turn_id=turn.id)
+                publish("notice", turn_id=turn.id, code="REALTIME_TTS_UNAVAILABLE", text="本题语音暂不可用，您可阅读题目后直接回答。")
             finally:
                 audio_turn.reset(token)
             audio = decode_audio(output["audio_base64"])
@@ -286,7 +292,7 @@ class EngineService(Service):
                 checkpoints.append((turn.id, turn.transcript_encrypted, turn.confidence))
         publish("transcript", turn_id=turn.id, text=self.rt.security.decrypt(turn.transcript_encrypted))
         publish("thinking", turn_id=turn.id)
-        return self.decide(row, turn, end_session=bool((payload or {}).get("end_session")))
+        return self.decide(row, turn, end_session=bool((payload or {}).get("end_session")), skip_question=bool((payload or {}).get("skip_question")))
 
     def transcribe(self, row, turn, asset_id):
         asset = self.db.get(MediaAsset, asset_id)
@@ -298,6 +304,12 @@ class EngineService(Service):
             "回答媒体已删除或过期",
             409,
         )
+        from app.modules.interview.transcription import verified_transcript
+
+        live_text = verified_transcript(self.rt, self.uid, turn.id, None, asset)
+        if live_text:
+            return {"text": live_text, "confidence": None, "language": row.config_json["language"],
+                    "duration_ms": asset.duration_ms}
         transcript = self.rt.ai(
             self.db,
             self.uid,
@@ -316,14 +328,33 @@ class EngineService(Service):
         )
         return transcript
 
-    def decide(self, row, turn, end_session=False):
+    def decide(self, row, turn, end_session=False, skip_question=False):
         text = self.rt.security.decrypt(turn.transcript_encrypted)
+        cursor, parts = turn, [text]
+        for _ in range(4):
+            if cursor.turn_type != "SUPPLEMENT" or not cursor.parent_turn_id:
+                break
+            parent = self.db.get(Turn, cursor.parent_turn_id)
+            if not parent or parent.interview_id != row.id or not parent.transcript_encrypted:
+                break
+            parts.insert(0, self.rt.security.decrypt(parent.transcript_encrypted))
+            cursor = parent
+        text = "\n".join(parts)[-20000:]
         orchestration = InterviewService(self.rt, self.db, self.uid, self.rid)
         turns = orchestration.turns(row)
         same_main = [t for t in turns if t.main_index == turn.main_index]
         follow_count = sum(t.turn_type == "FOLLOW_UP" for t in same_main)
         clarify_count = sum(t.turn_type == "CLARIFICATION" for t in same_main)
         config = row.config_json
+        from app.modules.interview.policy import InterviewPolicyEngine
+        from app.modules.interview.predictor import FollowupPredictor
+
+        policy = InterviewPolicyEngine(config, follow_count, clarify_count, [
+            {"question": self.rt.security.decrypt(t.question_encrypted),
+             "answer": self.rt.security.decrypt(t.transcript_encrypted) if t.transcript_encrypted else ""}
+            for t in turns if t.status == "COMPLETED" or t.id == turn.id
+        ])
+        preview = FollowupPredictor(self.rt, self.db, self.uid).snapshot(turn.id, text)
         stored_plan = self.db.scalar(select(InterviewPlan).where(InterviewPlan.interview_id == row.id))
         plan_content = self.decrypt_json(stored_plan.plan_encrypted, {}) if stored_plan else {}
         planned_questions = plan_content.get("questions", [])
@@ -336,6 +367,7 @@ class EngineService(Service):
         career = self.career_context(row, overview)
         low_quality = not text.strip() or (turn.confidence is not None and turn.confidence < 0.6)
         budget = time_budget(config, orchestration.elapsed(row))
+        decision_fallback = False
         if end_session or not budget["can_ask"]:
             decision = {
                 "action": "FINISH",
@@ -343,6 +375,9 @@ class EngineService(Service):
                 "reason": "用户主动结束或剩余时间不足以完成下一轮",
                 "answer_summary": text[:2000],
             }
+        elif skip_question:
+            decision = {"action": "NEXT_QUESTION", "question": None, "reason": "用户主动跳过本题",
+                        "answer_summary": text[:160]}
         elif low_quality:
             decision = {
                 "action": "CLARIFY",
@@ -374,47 +409,55 @@ class EngineService(Service):
                     502,
                 )
 
-            decision = self.rt.ai(
-                self.db,
-                self.uid,
-                "decision",
-                {
-                    "job_profile": self.decrypt_json(job.profile_encrypted),
-                    "config": config,
-                    **career,
-                    "resume_excerpt": career["resume_excerpt"][:16000],
-                    "job_title": job.job_title,
-                    "jd_text": self.rt.security.decrypt(job.jd_encrypted),
-                    "seniority": job.seniority,
-                    "current_question_plan": active_plan,
-                    "time_budget": budget,
-                    "question": self.rt.security.decrypt(turn.question_encrypted),
-                    "answer": text,
-                    "follow_up_count": follow_count,
-                    "recent_turns": [
-                        {
-                            "question": self.rt.security.decrypt(t.question_encrypted),
-                            "answer_summary": self.decrypt_json(t.decision_encrypted, {}).get(
-                                "answer_summary", ""
-                            ),
-                        }
-                        for t in turns
-                        if t.status == "COMPLETED"
-                    ][-6:],
-                    "covered_competencies": list({t.competency for t in turns if t.status == "COMPLETED"}),
-                },
-                Decision,
-                row.id,
-                turn.id,
-                self.rid,
-                validate=validate_decision,
-            )
-        if decision["action"] == "FOLLOW_UP" and (
-            not config["allow_follow_up"] or follow_count >= config["max_follow_ups"]
-        ):
-            decision["action"] = "NEXT_QUESTION"
-        if decision["action"] == "CLARIFY" and clarify_count >= config["max_clarifications"]:
-            decision["action"] = "NEXT_QUESTION"
+            try:
+                decision = self.rt.ai(
+                    self.db,
+                    self.uid,
+                    "decision",
+                    {
+                        "job_profile": self.decrypt_json(job.profile_encrypted),
+                        "config": config,
+                        **career,
+                        "resume_excerpt": career["resume_excerpt"][:16000],
+                        "job_title": job.job_title,
+                        "jd_text": self.rt.security.decrypt(job.jd_encrypted),
+                        "seniority": job.seniority,
+                        "current_question_plan": active_plan,
+                        "time_budget": budget,
+                        "question": self.rt.security.decrypt(turn.question_encrypted),
+                        "answer": text,
+                        "follow_up_count": follow_count,
+                        "interview_policy": policy.context(),
+                        "speculative_directions": preview["content"] if preview else None,
+                        "speculative_policy": "仅作为待核实方向；必须结合最终回答确认该点仍未覆盖，不直接采用预测结果，不重复已解答内容。",
+                        "recent_turns": [
+                            {
+                                "question": self.rt.security.decrypt(t.question_encrypted),
+                                "answer_summary": self.decrypt_json(t.decision_encrypted, {}).get(
+                                    "answer_summary", ""
+                                ),
+                            }
+                            for t in turns
+                            if t.status == "COMPLETED"
+                        ][-6:],
+                        "covered_competencies": list({t.competency for t in turns if t.status == "COMPLETED"}),
+                    },
+                    Decision,
+                    row.id,
+                    turn.id,
+                    self.rid,
+                    validate=validate_decision,
+                )
+            except BusinessError as exc:
+                if not live_sink.get() or exc.code not in ("AI_PROVIDER_BUSY", "AI_CIRCUIT_OPEN", "AI_OUTPUT_INVALID"):
+                    raise
+                decision_fallback = True
+                decision = {
+                    "action": "FOLLOW_UP", "question": "针对刚才的问题，请补充一个具体例子或验证结果。" if config["language"] != "en-US" else "Could you add one concrete example or validation result for the previous question?",
+                    "reason": "实时模型暂不可用，使用保底追问；不据此生成评分或能力结论", "answer_summary": text[:160],
+                }
+                publish("notice", turn_id=turn.id, code="REALTIME_FALLBACK", text="模型响应暂时较慢，面试将使用备用提问继续。")
+        decision = policy.enforce(decision)
         # LLM cannot unilaterally terminate a session before server-side limits.
         if decision["action"] == "FINISH" and not end_session and budget["can_ask"]:
             decision["action"] = "NEXT_QUESTION"
@@ -472,34 +515,43 @@ class EngineService(Service):
                 if question:
                     bank.setdefault("bank_selections", {})[str(index)] = selection
                 else:
-                    question = self.rt.ai(
-                        self.db,
-                        self.uid,
-                        "question",
-                        {
-                            "job_title": job.job_title,
-                            "seniority": job.seniority,
-                            "jd_text": self.rt.security.decrypt(job.jd_encrypted),
-                            "job_profile": self.decrypt_json(job.profile_encrypted),
-                            "config": config,
-                            **career,
-                            "resume_excerpt": career["resume_excerpt"][:16000],
-                            "planning_slot": slot,
-                            "time_budget": time_budget(config, orchestration.elapsed(row)),
-                            "question_number": index + 1,
-                            "previous_questions": previous,
-                            "recent_answers": [
-                                self.rt.security.decrypt(t.transcript_encrypted)
-                                for t in turns[-4:]
-                                if t.transcript_encrypted
-                            ],
-                        },
-                        Question,
-                        row.id,
-                        turn.id,
-                        self.rid,
-                        validate=validate,
-                    )
+                    try:
+                        if decision_fallback:
+                            raise BusinessError("AI_PROVIDER_BUSY", "使用已验证的保底题目", 503)
+                        question = self.rt.ai(
+                            self.db,
+                            self.uid,
+                            "question",
+                            {
+                                "job_title": job.job_title,
+                                "seniority": job.seniority,
+                                "jd_text": self.rt.security.decrypt(job.jd_encrypted),
+                                "job_profile": self.decrypt_json(job.profile_encrypted),
+                                "config": config,
+                                **career,
+                                "resume_excerpt": career["resume_excerpt"][:16000],
+                                "planning_slot": slot,
+                                "time_budget": time_budget(config, orchestration.elapsed(row)),
+                                "question_number": index + 1,
+                                "previous_questions": previous,
+                                "recent_answers": [
+                                    self.rt.security.decrypt(t.transcript_encrypted)
+                                    for t in turns[-4:]
+                                    if t.transcript_encrypted
+                                ],
+                            },
+                            Question,
+                            row.id,
+                            turn.id,
+                            self.rid,
+                            validate=validate,
+                        )
+                    except BusinessError as exc:
+                        if not live_sink.get() or exc.code not in ("AI_PROVIDER_BUSY", "AI_CIRCUIT_OPEN", "AI_OUTPUT_INVALID"):
+                            raise
+                        candidate = grounded_question(slot, {"config": config, "job_title": job.job_title})
+                        question = Question.model_validate(validate_question(candidate, slot, blueprint, previous)).model_dump()
+                        publish("notice", turn_id=turn.id, code="REALTIME_FALLBACK", text="模型响应暂时较慢，面试将使用已校验的备用题目继续。")
                 if index >= len(bank["questions"]):
                     bank["questions"].append(question)
                 else:

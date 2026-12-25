@@ -1,0 +1,20 @@
+{
+  "host": "rm-bp14m1n3w6h7j73d93o.mysql.rds.aliyuncs.com",
+  "database": "ai_interview",
+  "target": "t9de852ac43",
+  "applied": true,
+  "business_data_migration": false,
+  "before": "s8cd741fb32",
+  "missing_tables_before": [
+    "interview_realtime_metrics"
+  ],
+  "after": "t9de852ac43",
+  "verified_columns": 11,
+  "verified_new_tables": [
+    "interview_realtime_metrics"
+  ],
+  "existing_interview_column_properties_preserved": true,
+  "verified": true,
+  "applied_at_utc": "2026-12-25T14:02:56.038993+00:00",
+  "sql_sha256": "732083354b4a6d03a852162a64de5a42960a790b147836c46b17170fa78b01a5"
+}

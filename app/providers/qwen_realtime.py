@@ -10,22 +10,27 @@ def endpoint(settings):
     if (
         not settings.realtime_asr_enabled
         or settings.provider_mode != "compatible"
-        or settings.asr_provider != "qwen"
+        or (settings.realtime_asr_provider != "fun" and settings.asr_provider != "qwen")
     ):
         return ""
     if settings.realtime_asr_url:
         return settings.realtime_asr_url
+    path = "/api-ws/v1/inference" if settings.realtime_asr_provider == "fun" else "/api-ws/v1/realtime"
     parsed = urlsplit(settings.dashscope_websocket_url)
     if parsed.scheme == "wss" and parsed.hostname:
-        return urlunsplit(("wss", parsed.netloc, "/api-ws/v1/realtime", "", ""))
+        return urlunsplit(("wss", parsed.netloc, path, "", ""))
     parsed = urlsplit(settings.provider_url)
     if parsed.scheme == "https" and parsed.hostname and "dashscope" in parsed.hostname:
-        return urlunsplit(("wss", parsed.netloc, "/api-ws/v1/realtime", "", ""))
+        return urlunsplit(("wss", parsed.netloc, path, "", ""))
     return ""
 
 
 def connect(settings, language):
     url = endpoint(settings)
+    if settings.realtime_asr_provider == "fun":
+        from app.providers.fun_realtime import FunASRSocket
+
+        return FunASRSocket(settings, url, language)
     ws = create_connection(
         url + ("&" if "?" in url else "?") + urlencode({"model": settings.realtime_asr_model}),
         header={"Authorization": f"Bearer {settings.provider_api_key}"},

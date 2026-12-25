@@ -1,5 +1,5 @@
 -- 天天AI面试服务：MySQL 8.4 全新建库 SQL（含中文表注释和全部字段注释）
--- 当前结构对应 Alembic 版本 s8cd741fb32，包含 73 张业务表和 1 张迁移版本表。
+-- 当前结构对应 Alembic 版本 t9de852ac43，包含 74 张业务表和 1 张迁移版本表。
 -- 仅在空数据库中执行；已有数据库请使用 alembic upgrade head；不要直接执行本建库 SQL。
 -- 不包含业务数据或凭证；ID、状态及时间等 ORM 客户端默认值由应用写入。
 -- 示例：mysql --default-character-set=utf8mb4 -h 127.0.0.1 -u root AI_Interview < docs/sql/ai_interview_mysql.sql
@@ -1145,7 +1145,7 @@ CREATE TABLE interview_turns (
     interview_id VARCHAR(36) NOT NULL COMMENT '所属面试 ID，关联 interviews.id',
     turn_no INTEGER NOT NULL COMMENT '场内轮次序号，从 1 开始；与 interview_id 组合唯一',
     parent_turn_id VARCHAR(36) COMMENT '被追问或澄清的上一轮 ID；主问题为空',
-    turn_type VARCHAR(24) NOT NULL COMMENT '题目类型：QUESTION=主问题，FOLLOW_UP=追问，CLARIFICATION=澄清',
+    turn_type VARCHAR(24) NOT NULL COMMENT '题目类型：QUESTION=主问题，FOLLOW_UP=追问，CLARIFICATION=澄清，SUPPLEMENT=用户主动补充上一轮回答，按原问题合并上下文且保留独立回答证据',
     main_index INTEGER NOT NULL COMMENT '对应主问题在计划中的下标，从 0 开始；追问和澄清沿用原主问题下标',
     competency VARCHAR(120) NOT NULL COMMENT '本轮问题考察的岗位能力维度',
     question_encrypted LONGTEXT NOT NULL COMMENT '加密保存的 AI 提问文本',
@@ -1283,6 +1283,29 @@ CREATE INDEX ix_ai_call_logs_interview_id ON ai_call_logs (interview_id);
 
 CREATE INDEX ix_ai_call_logs_user_id ON ai_call_logs (user_id);
 
+CREATE TABLE interview_realtime_metrics (
+    id VARCHAR(36) NOT NULL COMMENT '实时质量采样记录ID，UUID',
+    created_at DATETIME(6) NOT NULL COMMENT '服务端接收采样时间，UTC',
+    user_id BIGINT NOT NULL COMMENT '面试所属用户数字UID，关联users.id',
+    interview_id VARCHAR(36) NOT NULL COMMENT '模拟面试流程ID，关联interviews.id',
+    turn_id VARCHAR(36) COMMENT '关联正式问答轮次interview_turns.id；连接级事件可为空',
+    sample_id VARCHAR(96) NOT NULL COMMENT '客户端稳定采样编号；同一用户重复上报此编号只记录一次',
+    response_id VARCHAR(96) COMMENT '本次AI响应编号，用于区分已取消或迟到的音频与文本；可为空',
+    client VARCHAR(16) NOT NULL COMMENT '采样来源：WEB=网页，WECHAT=微信小程序，SERVER=服务端',
+    event VARCHAR(32) NOT NULL COMMENT '事件：TURN_SWITCH=回答结束到播放开始，MODEL_WAIT=模型等待，PLAYBACK_STALL=播放卡顿，RECONNECT=连接恢复，VIDEO_DEGRADED=录像降级，BOUNDARY_FEEDBACK=用户标注判停结果',
+    duration_ms INTEGER COMMENT '该事件客户端测得的耗时，单位毫秒；无耗时信息时为空',
+    outcome VARCHAR(16) NOT NULL COMMENT '事件结果：OK=成功，TIMEOUT=超时，ERROR=异常，CANCELLED=取消，INCORRECT=用户标注误判',
+    PRIMARY KEY (id),
+    CONSTRAINT uq_realtime_metric_owner_sample UNIQUE (user_id, sample_id),
+    FOREIGN KEY(user_id) REFERENCES users (id),
+    FOREIGN KEY(interview_id) REFERENCES interviews (id),
+    FOREIGN KEY(turn_id) REFERENCES interview_turns (id)
+)ENGINE=InnoDB CHARSET=utf8mb4 COMMENT='实时面试延迟与异常采样；客户端自报与真实样本标注分开统计，不保存原始音视频、回答文本或密钥' COLLATE utf8mb4_0900_bin;
+
+CREATE INDEX ix_realtime_metric_interview ON interview_realtime_metrics (interview_id, turn_id);
+
+CREATE INDEX ix_realtime_metric_window ON interview_realtime_metrics (created_at, client, event);
+
 CREATE TABLE invitation_rewards (
     id VARCHAR(36) NOT NULL COMMENT '记录唯一标识（UUID）',
     created_at DATETIME(6) NOT NULL COMMENT '创建时间（UTC）',
@@ -1403,4 +1426,4 @@ INSERT INTO sms_channels (id, created_at, updated_at, enabled, assets) VALUES ('
 
 INSERT INTO user_uid_sequences (name, next_uid) SELECT 'users', COALESCE(MAX(uid) + 1, 10000000) FROM users HAVING NOT EXISTS (SELECT 1 FROM user_uid_sequences WHERE name = 'users');
 
-INSERT INTO alembic_version (version_num) VALUES ('s8cd741fb32');
+INSERT INTO alembic_version (version_num) VALUES ('t9de852ac43');

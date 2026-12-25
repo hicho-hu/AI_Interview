@@ -134,6 +134,11 @@ class InterviewService(Service):
 
         return {
             "streaming_answers": row.mode != "TEXT",
+            "semantic_turn_completion": row.mode != "TEXT",
+            "realtime_protocol": 2,
+            "turn_policy": {"pause_check_ms": 400, "explicit_end_ms": 400,
+                            "complete_ms": 1000, "thinking_hint_ms": 8000,
+                            "idle_hint_ms": 15000, "idle_actions_ms": 30000},
             "native_video_mux": True,
             "live_transcription": bool(endpoint(self.rt.settings)),
         }
@@ -182,6 +187,11 @@ class InterviewService(Service):
             require(turn and turn.id == turn_id, "INTERVIEW_NOT_CURRENT_TURN", "不是当前待回答轮次", 409)
             require(turn.status == "WAITING_ANSWER", "INTERVIEW_ALREADY_SUBMITTED", "回答已提交", 409)
             IdentityService(self.rt, self.db, self.uid).require_consents("PRIVACY", "TERMS", "AI_PROCESSING")
+            if data.supplement_to_turn_id:
+                previous = self.supplement_parent(row, turn, data.supplement_to_turn_id)
+                turn.question_encrypted, turn.question_asset_id = previous.question_encrypted, previous.question_asset_id
+                turn.main_index, turn.competency = previous.main_index, previous.competency
+                turn.turn_type, turn.parent_turn_id = "SUPPLEMENT", previous.id
             if data.asset_id or data.asset_ids:
                 assets = [
                     owned(self.db, MediaAsset, aid, self.uid) for aid in (data.asset_ids or [data.asset_id])
@@ -205,7 +215,7 @@ class InterviewService(Service):
                     "提交时长不一致",
                 )
                 turn.answer_asset_id = asset.id
-                if len(assets) == 1 and data.live_transcript_id:
+                if len(assets) == 1:
                     from app.modules.interview.transcription import verified_transcript
 
                     text = verified_transcript(self.rt, self.uid, turn.id, data.live_transcript_id, asset)
@@ -225,6 +235,7 @@ class InterviewService(Service):
                 {
                     "asset_ids": data.asset_ids or ([data.asset_id] if data.asset_id else []),
                     "end_session": data.end_session,
+                    "skip_question": data.skip_question,
                 },
             )
             turn.task_id = task.id
@@ -233,8 +244,22 @@ class InterviewService(Service):
             return {"task_id": task.id, "processing_status": "SUBMITTED"}
 
         # Preserve hashes for answers submitted before the optional field existed.
-        payload = data.model_dump() if data.end_session else data.model_dump(exclude={"end_session"})
+        exclude = set()
+        if not data.end_session:
+            exclude.add("end_session")
+        if not data.supplement_to_turn_id:
+            exclude.add("supplement_to_turn_id")
+        if not data.skip_question:
+            exclude.add("skip_question")
+        payload = data.model_dump(exclude=exclude)
         return self.idem(f"answer:{turn_id}", key, payload, submit_once)
+
+    def supplement_parent(self, row, turn, previous_id):
+        from app.db.interview_repository import completed_previous_turn
+
+        previous = completed_previous_turn(self.db, row.id, turn.turn_no, previous_id)
+        require(previous, "INTERVIEW_INVALID_SUPPLEMENT", "只能补充紧邻上一轮已完成的本人回答", 409)
+        return previous
 
     def finish(self, row, reason, key):
         return self.idem(f"finish:{row.id}", key, {"reason": reason}, lambda: self.schedule_report(row))
@@ -272,6 +297,8 @@ class InterviewService(Service):
         return [
             {
                 "turn_id": t.id,
+                "turn_type": t.turn_type,
+                "parent_turn_id": t.parent_turn_id,
                 "question": self.rt.security.decrypt(t.question_encrypted),
                 "answer": self.rt.security.decrypt(t.transcript_encrypted),
                 "competency": t.competency,

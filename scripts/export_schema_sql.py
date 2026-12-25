@@ -283,6 +283,16 @@ def render_sharing_sql():
         "-- 不含用户数据或密钥。与Alembic upgrade head二选一；执行前备份。\nSET NAMES utf8mb4;\n\n" + output.getvalue())
 
 
+def render_realtime_sql():
+    output = io.StringIO()
+    config = Config(str(ROOT / "alembic.ini"), output_buffer=output)
+    config.attributes["database_url"] = "mysql+pymysql://placeholder:placeholder@localhost/placeholder"
+    command.upgrade(config, "s8cd741fb32:t9de852ac43", sql=True)
+    return normalize_sql("-- 2026-12-25 实时面试质量指标：s8cd741fb32 -> t9de852ac43。\n"
+        "-- 新增无内容的延迟与异常采样表；含中文注释，不存储音视频、回答或密钥。\n"
+        "-- 与Alembic upgrade head二选一；执行前备份。\nSET NAMES utf8mb4;\n\n" + output.getvalue())
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -304,6 +314,7 @@ def main():
             "wechat-accounts",
             "wechat-pay",
             "mini-sharing",
+            "realtime-interview",
         ],
         default="bootstrap",
     )
@@ -341,6 +352,7 @@ def main():
         "wechat-accounts": render_wechat_sql(),
         "wechat-pay": render_wechat_pay_sql(),
         "mini-sharing": render_sharing_sql(),
+        "realtime-interview": render_realtime_sql(),
     }
     print(
         json.dumps(artifacts, ensure_ascii=False) if args.json else artifacts[args.kind],

@@ -92,9 +92,10 @@ class DashScopeTTS:
                     )
                 finally:
                     dashscope.api_key = previous_key
-            audio = synthesizer.call(text, timeout_millis=max(1, int(s.provider_timeout_seconds * 1000)))
+            timeout = min(8, s.provider_timeout_seconds) if sink else s.provider_timeout_seconds
+            audio = synthesizer.call(text, timeout_millis=max(1, int(timeout * 1000)))
             if sink:
-                if not done.wait(s.provider_timeout_seconds):
+                if not done.wait(timeout):
                     raise TimeoutError("streaming synthesis timed out")
                 require(not failures, "AI_PROVIDER_BUSY", "流式语音合成中断", 503)
                 output = io.BytesIO()

@@ -31,11 +31,12 @@ class Settings(BaseSettings):
     asr_model: str = "whisper-1"
     asr_provider: Literal["compatible", "qwen"] = "compatible"
     realtime_asr_enabled: bool = True
+    realtime_asr_provider: Literal["qwen", "fun"] = "qwen"
     realtime_asr_model: str = "qwen3-asr-flash-realtime"
     realtime_asr_url: str = ""
     tts_model: str = "tts-1"
     tts_voice: str = "alloy"
-    tts_provider: Literal["compatible", "dashscope"] = "compatible"
+    tts_provider: Literal["compatible", "dashscope", "qwen_realtime"] = "compatible"
     dashscope_websocket_url: str = ""
     compatible_json_schema: bool = True
     llm_input_cost_per_million: int = Field(0, ge=0)
@@ -151,6 +152,8 @@ class Settings(BaseSettings):
             raise ValueError("OSS 必须配置后端 RAM 密钥、角色 ARN、Bucket 和 HTTPS Endpoint")
         if self.realtime_asr_url and not self.realtime_asr_url.startswith("wss://"):
             raise ValueError("实时转写必须使用 WSS 地址")
+        if self.realtime_asr_provider == "fun" and not self.realtime_asr_model.startswith("fun-asr-"):
+            raise ValueError("Fun-ASR实时转写需同时配置fun-asr系列REALTIME_ASR_MODEL")
         if self.asr_provider == "qwen" and (
             self.provider_mode != "compatible"
             or not self.provider_url.startswith("https://")
@@ -159,7 +162,7 @@ class Settings(BaseSettings):
             or "filetrans" in self.asr_model
         ):
             raise ValueError("Qwen ASR 必须配置 compatible Provider、HTTPS 地址、API Key 和同步 ASR 模型")
-        if self.tts_provider == "dashscope" and (
+        if self.tts_provider in ("dashscope", "qwen_realtime") and (
             self.provider_mode != "compatible"
             or not self.dashscope_websocket_url.startswith("wss://")
             or not self.provider_api_key

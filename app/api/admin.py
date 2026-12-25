@@ -375,6 +375,13 @@ def metrics(
     return Metrics(db, start, end, timezone)
 
 
+@router.get("/realtime-quality", response_model=Envelope, dependencies=[Depends(access("ai:read"))])
+def realtime_quality(request: Request, window=Depends(metrics)):
+    from app.modules.interview.metrics import summary
+
+    return ok(request, {**summary(window.db, window.start, window.end), **window.meta()})
+
+
 @router.post("/auth/login", response_model=Envelope)
 def login(data: schema.AdminLogin, request: Request, db=Depends(db_session, scope="function")):
     return ok(request, AdminAuth(request.app.state.runtime, db, request).login(data))

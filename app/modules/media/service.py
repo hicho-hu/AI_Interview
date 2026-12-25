@@ -378,6 +378,8 @@ class MediaService(Service):
         require(aware(row.expires_at) > utcnow(), "MEDIA_EXPIRED", "媒体已过期", 410)
         if row.status == "READY":
             return self.view(row)
+        if data.defer_processing and data.audio_asset_id:
+            return self.queue_video_processing(row, data)
         require(row.status == "PENDING_UPLOAD", "MEDIA_INVALID_STATE", "媒体状态不可完成上传", 409)
         head = self.rt.storage.head(row.object_key)
         require(head["size"] == row.size_bytes, "MEDIA_SIZE_MISMATCH", "对象大小与声明不一致")
@@ -468,6 +470,31 @@ class MediaService(Service):
                 task.status, task.result_encrypted = "SUCCEEDED", self.encrypt_json(result)
         self.audit("MEDIA_UPLOAD_COMPLETED", row.id)
         return self.view(row)
+
+    def queue_video_processing(self, row, data):
+        from app.db.media_repository import processing_video_task
+
+        require(row.status == "PENDING_UPLOAD" and row.media_type == "VIDEO" and row.mime_type == "video/mp4",
+                "MEDIA_INVALID_STATE", "当前媒体不可异步合轨", 409)
+        IdentityService(self.rt, self.db, self.uid).require_consents("PRIVACY", "TERMS", "MICROPHONE", "CAMERA")
+        audio = owned(self.db, MediaAsset, data.audio_asset_id, self.uid)
+        require(audio.media_type == "AUDIO" and audio.status == "READY" and not audio.deleted_at
+                and aware(audio.expires_at) > utcnow() and audio.interview_id == row.interview_id
+                and audio.turn_id == row.turn_id, "MEDIA_INVALID_SCOPE", "合轨音频必须属于同一面试轮次", 409)
+        interview = owned(self.db, Interview, row.interview_id, self.uid)
+        require(not interview.deleted_at, "RESOURCE_NOT_FOUND", "面试不存在", 404)
+        payload = data.model_dump(exclude={"defer_processing"})
+        existing = processing_video_task(self.db, row.id)
+        if existing:
+            require(self.decrypt_json(existing.payload_encrypted) == payload,
+                    "IDEMPOTENCY_CONFLICT", "同一视频不可更换合轨请求", 409)
+            task = existing
+        else:
+            head = self.rt.storage.head(row.object_key)
+            require(head["size"] == row.size_bytes, "MEDIA_SIZE_MISMATCH", "视频上传尚未完成")
+            task = self.task("PROCESS_VIDEO", row.id, payload)
+        return {**self.view(row), "processing": task.status != "SUCCEEDED", "processing_task_id": task.id,
+                "processing_status": task.status}
 
     def view(self, row):
         valid = row.status == "READY" and aware(row.expires_at) > utcnow()

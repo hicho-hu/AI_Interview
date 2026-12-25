@@ -10,6 +10,8 @@ from app.db.models import Interview, Task
 from app.modules.interview.service import InterviewService
 from app.modules.privacy.service import PrivacyService
 from app.schemas.contracts import Answer, Envelope, Finish, InterviewInput
+from app.schemas.realtime import RealtimeMetricBatch
+from app.schemas.turn_boundary import TurnBoundaryInput
 from app.workers.processor import retry_task
 
 router = APIRouter(tags=["面试与报告"])
@@ -149,6 +151,33 @@ def answer(
 ):
     svc = service(InterviewService, request, db, user)
     return ok(request, svc.submit(svc.get(interview_id), turn_id, data, idempotency_key))
+
+
+@router.post("/interviews/{interview_id}/turns/{turn_id}/answer-boundary", response_model=Envelope)
+def answer_boundary(
+    interview_id: str,
+    turn_id: str,
+    data: TurnBoundaryInput,
+    request: Request,
+    db=Depends(db_session, scope="function"),
+    user=Depends(current_user),
+):
+    from app.modules.interview.turn_boundary import TurnBoundaryService
+
+    return ok(request, service(TurnBoundaryService, request, db, user).check(interview_id, turn_id, data))
+
+
+@router.post("/interviews/{interview_id}/realtime-metrics", response_model=Envelope)
+def realtime_metrics(
+    interview_id: str,
+    data: RealtimeMetricBatch,
+    request: Request,
+    db=Depends(db_session, scope="function"),
+    user=Depends(current_user),
+):
+    from app.modules.interview.metrics import RealtimeMetricsService
+
+    return ok(request, service(RealtimeMetricsService, request, db, user).record(interview_id, data))
 
 
 @router.get("/interviews/{interview_id}/report", response_model=Envelope)

@@ -82,7 +82,12 @@ class MockProvider:
 
     def invoke(self, operation, payload, schema):
         data: dict[str, Any]
-        if operation == "practice_followup":
+        if operation == "interview_preview":
+            data = {"keywords": [], "candidates": []}
+        elif operation == "turn_boundary":
+            # Mock mode cannot infer that a human has finished speaking.
+            data = {"complete": False, "confidence": 0, "ending": ""}
+        elif operation == "practice_followup":
             data = {"question": f"针对你上一轮的方案，第{payload['next_round']}轮请进一步说明一项边界条件、取舍及验证方法。",
                     "answer_evidence": payload["turns"][-1]["answer"][:80]}
         elif operation == "practice_explanation":

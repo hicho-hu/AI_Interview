@@ -1,7 +1,12 @@
 from sqlalchemy import select
 
 from app.core.errors import require
-from app.db.models import MediaAsset
+from app.db.models import MediaAsset, Task
+
+
+def processing_video_task(session, asset_id):
+    return session.scalar(select(Task).where(Task.event_type == "PROCESS_VIDEO", Task.aggregate_id == asset_id)
+                          .order_by(Task.created_at).limit(1))
 
 
 def lock_media(session, asset_id, user_id):

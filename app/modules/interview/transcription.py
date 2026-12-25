@@ -5,12 +5,14 @@ import base64
 import hashlib
 import io
 import json
+import threading
 import time
 import wave
 from contextlib import suppress
 
 from fastapi import WebSocketDisconnect
 from sqlalchemy import func, select
+from websocket import WebSocketException, WebSocketTimeoutException
 
 from app.core.errors import BusinessError, require
 from app.core.security import new_id, utcnow
@@ -19,8 +21,13 @@ from app.modules.identity.service import IdentityService
 from app.modules.interview.service import InterviewService
 from app.providers import qwen_realtime
 
+analysis_slots = threading.BoundedSemaphore(4)
+transcription_slots = threading.BoundedSemaphore(16)
+
 
 def verified_transcript(rt, uid, turn_id, proof_id, asset):
+    if not proof_id:
+        proof_id = rt.cache.get(f"live-asr-latest:{uid}:{turn_id}")
     if not proof_id:
         return None
     try:
@@ -50,6 +57,75 @@ async def transcribe_socket(ws, interview_id):
     failure = []
     last_check = started
     initial_cost, daily_cost = 0, 0
+    acquired = False
+    protocol, revision = 1, 0
+    supplement_to_turn_id = None
+    analysis_task, analyzed_text, analysis_at = None, "", 0
+    send_lock = asyncio.Lock()
+
+    async def send_event(value):
+        async with send_lock:
+            await ws.send_json(value)
+
+    def analyze(text, version):
+        from app.modules.interview.turn_boundary import TurnBoundaryService
+        from app.schemas.turn_boundary import TurnBoundaryInput
+
+        if not analysis_slots.acquire(blocking=False):
+            return None
+        try:
+            with rt.db.session() as db:
+                verdict = TurnBoundaryService(rt, db, uid).check(
+                    interview_id, turn_id,
+                    TurnBoundaryInput(transcript=text[:6000], silence_ms=0, revision=version, proactive=True,
+                                      supplement_to_turn_id=supplement_to_turn_id),
+                )
+            return verdict
+        except BusinessError:
+            return None
+        finally:
+            analysis_slots.release()
+
+    async def preview(text, version):
+        from app.modules.interview.predictor import FollowupPredictor
+
+        def work():
+            if not analysis_slots.acquire(blocking=False):
+                return
+            try:
+                with rt.db.session() as db:
+                    FollowupPredictor(rt, db, uid).prepare(interview_id, turn_id, text[:6000], version)
+            except BusinessError:
+                pass
+            finally:
+                analysis_slots.release()
+
+        if len(text) >= 40 and not supplement_to_turn_id:
+            await asyncio.to_thread(work)
+
+    async def analyze_current(text, version):
+        try:
+            verdict = await asyncio.to_thread(analyze, text, version)
+            if version == revision and verdict:
+                await send_event({"type": "boundary", "text": text, "turn_id": turn_id, **verdict})
+            if version == revision:
+                await preview(text, version)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            # Speculation is optional; its failure must not close ASR or the mic.
+            return
+
+    def schedule_analysis(force=False):
+        nonlocal analysis_task, analyzed_text, analysis_at
+        if protocol < 2 or (analysis_task and not analysis_task.done()):
+            return
+        text = "".join(pieces.values()).strip()
+        now = time.monotonic()
+        if not text or (not force and (text == analyzed_text or now - analysis_at < 3)):
+            return
+        analyzed_text, analysis_at = text, now
+        analysis_task = asyncio.create_task(analyze_current(text, revision))
 
     def authorize(token, requested_turn):
         with rt.db.session() as db:
@@ -92,16 +168,22 @@ async def transcribe_socket(ws, interview_id):
             return user.id, requested_turn, row.config_json["language"], used, daily
 
     async def receive_provider():
+        nonlocal revision
         try:
             while True:
-                raw = await asyncio.to_thread(upstream.recv)
+                try:
+                    raw = await asyncio.to_thread(upstream.recv)
+                except WebSocketTimeoutException:
+                    # Thinking can be longer than the transport's read timeout.
+                    # Quiet time is not a lost connection or an ended answer.
+                    continue
                 require(
                     isinstance(raw, str) and len(raw) <= 200000, "AI_OUTPUT_INVALID", "实时转写响应无效", 502
                 )
                 event = json.loads(raw)
                 kind = event.get("type", "")
                 if kind == "session.updated":
-                    await ws.send_json({"type": "ready"})
+                    await send_event({"type": "ready", "protocol": protocol})
                 elif kind in ("error", "conversation.item.input_audio_transcription.failed"):
                     raise BusinessError("LIVE_ASR_UNAVAILABLE", "实时转写暂不可用，将使用回答后的转写", 503)
                 elif kind in (
@@ -118,13 +200,18 @@ async def transcribe_socket(ws, interview_id):
                         isinstance(text, str) and len(text) <= 20000, "AI_OUTPUT_INVALID", "字幕长度无效", 502
                     )
                     pieces[item] = text
+                    revision += 1
                     if kind.endswith("completed"):
                         final_items.add(item)
+                    else:
+                        final_items.discard(item)
                     combined = "".join(pieces.values())
                     require(len(combined) <= 20000, "AI_OUTPUT_INVALID", "字幕超过限制", 502)
-                    await ws.send_json(
-                        {"type": "caption", "text": combined, "final": len(final_items) == len(pieces)}
+                    await send_event(
+                        {"type": "caption", "text": combined, "final": len(final_items) == len(pieces), "revision": revision}
                     )
+                    if kind.endswith("completed") or len(combined) - len(analyzed_text) >= 48:
+                        schedule_analysis()
                 elif kind == "session.finished":
                     completed.set()
                     return
@@ -137,6 +224,10 @@ async def transcribe_socket(ws, interview_id):
         first = await asyncio.wait_for(ws.receive_json(), timeout=5)
         token = first.get("token", "")
         requested_turn = first.get("turn_id", "")
+        protocol = 2 if first.get("protocol") == 2 else 1
+        supplement_to_turn_id = first.get("supplement_to_turn_id")
+        require(supplement_to_turn_id is None or (isinstance(supplement_to_turn_id, str) and len(supplement_to_turn_id) <= 36),
+                "INVALID_REQUEST", "补充轮次格式无效")
         require(
             isinstance(token, str) and len(token) <= 8192 and isinstance(requested_turn, str),
             "AUTH_UNAUTHORIZED",
@@ -146,6 +237,8 @@ async def transcribe_socket(ws, interview_id):
         uid, turn_id, language, initial_cost, daily_cost = await asyncio.to_thread(
             authorize, token, requested_turn
         )
+        acquired = transcription_slots.acquire(blocking=False)
+        require(acquired, "LIVE_ASR_BUSY", "实时语音连接已满，请稍后重试", 503)
         require(rt.cache.hit(f"live-asr-open:{uid}", 20), "RATE_LIMITED", "实时转写请求过于频繁", 429)
         require(
             not rt.cache.get("provider:cooldown") and rt.cache.hit("provider:requests:minute", 1000),
@@ -187,6 +280,10 @@ async def transcribe_socket(ws, interview_id):
                         }
                     ),
                 )
+            elif json.loads(message.get("text") or "{}").get("type") == "boundary.check":
+                schedule_analysis(force=True)
+            elif json.loads(message.get("text") or "{}").get("type") == "speech.started":
+                revision += 1
             elif json.loads(message.get("text") or "{}").get("type") == "finish":
                 await asyncio.to_thread(
                     upstream.send, json.dumps({"type": "session.finish", "event_id": new_id()})
@@ -211,14 +308,15 @@ async def transcribe_socket(ws, interview_id):
                     ),
                     600,
                 )
-                await ws.send_json({"type": "complete", "text": text, "transcript_id": proof_id})
+                rt.cache.put(f"live-asr-latest:{uid}:{turn_id}", proof_id, 600)
+                await send_event({"type": "complete", "text": text, "transcript_id": proof_id})
                 success = True
                 break
     except WebSocketDisconnect:
         pass
     except Exception as exc:
         with suppress(RuntimeError, WebSocketDisconnect):
-            await ws.send_json(
+            await send_event(
                 {
                     "type": "error",
                     "code": exc.code if isinstance(exc, BusinessError) else "LIVE_ASR_UNAVAILABLE",
@@ -226,8 +324,15 @@ async def transcribe_socket(ws, interview_id):
                 }
             )
     finally:
+        if acquired:
+            transcription_slots.release()
+        if analysis_task:
+            analysis_task.cancel()
+            with suppress(asyncio.CancelledError, RuntimeError):
+                await analysis_task
         if upstream:
-            await asyncio.to_thread(upstream.close)
+            with suppress(OSError, WebSocketException):
+                await asyncio.to_thread(upstream.close)
         if reader:
             reader.cancel()
             with suppress(asyncio.CancelledError):

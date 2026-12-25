@@ -172,8 +172,17 @@ def dispatch(rt, db, task, svc):
         if row.deleted_at:
             return {"deleted": True}
         return EngineService(*args).answer(row, turn, svc.decrypt_json(task.payload_encrypted, {}))
-    if kind == "DELETE_MEDIA":
+    if kind == "PROCESS_VIDEO":
+        from app.modules.media.service import MediaService
+        from app.schemas.contracts import UploadComplete
+
         asset = db.get(MediaAsset, entity_id)
+        if not asset or asset.deleted_at or asset.status in ("DELETED", "DELETING"):
+            return {"deleted": True}
+        return MediaService(*args).complete(entity_id, UploadComplete.model_validate(svc.decrypt_json(task.payload_encrypted)))
+    if kind == "DELETE_MEDIA":
+        asset = db.scalar(select(MediaAsset).where(MediaAsset.id == entity_id).with_for_update()
+                          .execution_options(populate_existing=True))
         if asset:
             rt.storage.delete(asset.object_key)
             asset.status, asset.deleted_at = "DELETED", utcnow()

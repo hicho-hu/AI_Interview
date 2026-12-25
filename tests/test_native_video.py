@@ -88,7 +88,9 @@ def test_native_canvas_video_is_muxed_with_the_accepted_answer_and_retriable(cli
         assert inspect_media(combined, "video/mp4", "VIDEO") >= 950
         assert result["size_bytes"] == len(combined)
         assert not rt.storage.path(before).exists()
-        assert svc.complete(video_row.id, UploadComplete(audio_asset_id=audio_row.id)) == result
+        again = svc.complete(video_row.id, UploadComplete(audio_asset_id=audio_row.id))
+        assert {k: v for k, v in again.items() if k != "download_url"} == {k: v for k, v in result.items() if k != "download_url"}
+        assert again["download_url"] and result["download_url"]
     other, _ = login(client, "not-the-owner")
     assert (
         client.post(
@@ -96,6 +98,43 @@ def test_native_canvas_video_is_muxed_with_the_accepted_answer_and_retriable(cli
         ).status_code
         == 404
     )
+
+
+def test_deferred_video_mux_is_durable_idempotent_and_runs_outside_the_upload_request(client, native_media, monkeypatch):
+    from sqlalchemy import func, select
+
+    from app.db.models import Task
+    from app.providers import video_mux
+    from app.workers.processor import process_task
+
+    headers, uid = login(client)
+    row = interview(client, headers, config={"mode": "VIDEO"})
+    data(client.post(f"/api/v1/interviews/{row['id']}/start", headers=headers))
+    video, audio = native_media
+    rt = client.app.state.runtime
+    metadata = dict(interview_id=row["id"], turn_id=row["current_question"]["id"], duration_ms=1000)
+    with rt.db.session() as db:
+        svc = MediaService(rt, db, uid)
+        a = svc.upload(UploadInput(filename="answer.wav", content_type="audio/wav", media_type="AUDIO", size=len(audio), **metadata))
+        audio_row = db.get(MediaAsset, a["asset_id"])
+        rt.storage.put(audio_row.object_key, audio, "audio/wav")
+        svc.complete(audio_row.id, UploadComplete())
+        v = svc.upload(UploadInput(filename="answer.mp4", content_type="video/mp4", media_type="VIDEO", size=len(video), **metadata))
+        video_row = db.get(MediaAsset, v["asset_id"])
+        rt.storage.put(video_row.object_key, video, "video/mp4")
+        original = video_mux.mux_answer
+        monkeypatch.setattr(video_mux, "mux_answer", lambda *a, **k: pytest.fail("上传请求不应执行FFmpeg"))
+        request = UploadComplete(audio_asset_id=audio_row.id, defer_processing=True)
+        result = svc.complete(video_row.id, request)
+        again = svc.complete(video_row.id, request)
+        assert result["processing_task_id"] == again["processing_task_id"]
+        assert result["processing"] is True and video_row.status == "PENDING_UPLOAD"
+        assert db.scalar(select(func.count()).select_from(Task).where(Task.event_type == "PROCESS_VIDEO")) == 1
+    monkeypatch.setattr(video_mux, "mux_answer", original)
+    assert process_task(rt, result["processing_task_id"])
+    with rt.db.session() as db:
+        assert db.get(Task, result["processing_task_id"]).status == "SUCCEEDED"
+        assert db.get(MediaAsset, v["asset_id"]).status == "READY"
 
 
 def test_mux_rejects_non_mp4_without_invoking_a_decoder():

@@ -45,9 +45,11 @@ class PrivacyService(Service):
         return {"task_id": task.id, "status": "PENDING"}
 
     def erase_interview(self, row):
+        from app.db.realtime_repository import erase as erase_realtime
         from app.db.share_repository import erase
 
         erase(self.db, self.uid, row.id)
+        erase_realtime(self.db, self.uid, row.id)
         row.deleted_at = utcnow()
         row.failure_code = None
         row.config_json = {}
@@ -59,6 +61,7 @@ class PrivacyService(Service):
                 task.status = "CANCELLED"
         turns = self.db.scalars(select(Turn).where(Turn.interview_id == row.id)).all()
         for turn in turns:
+            self.rt.cache.put(f"interview-preview:{self.uid}:{turn.id}", "", 1)
             turn.question_encrypted = self.rt.security.encrypt("[已删除]")
             turn.transcript_encrypted = None
             turn.decision_encrypted = None
