@@ -1,5 +1,5 @@
 {
-  "checked_at_utc": "2026-12-27T11:55:17.919193+00:00",
+  "checked_at_utc": "2026-12-27T15:55:34.342197+00:00",
   "host": "rm-bp14m1n3w6h7j73d93o.mysql.rds.aliyuncs.com",
   "database": "ai_interview",
   "local_revision": [
@@ -14,15 +14,6 @@
   "missing_model_tables": [],
   "extra_tables": [],
   "differences": {},
-  "ddl_applied": false,
-  "business_rows_read": false,
-  "structure_matches": true,
-  "backup_directory": "/Users/huichao/PycharmProjects/AI_Interview/var/backups/production_schema_audit_20261227T115515Z",
-  "comparison_policy": {
-    "integer_display_width": "ignored; does not affect integer storage or range",
-    "foreign_key_names": "auto-generated names compared by full ordered columns, target and update/delete rules",
-    "indexes_columns_defaults_comments_collations": "compared"
-  },
   "equivalent_foreign_key_name_differences": [
     "admin_approval_requests",
     "promotion_commissions",
@@ -30,5 +21,14 @@
     "referral_registrations",
     "refund_requests",
     "user_accounts"
-  ]
+  ],
+  "ddl_applied": false,
+  "business_rows_read": false,
+  "structure_matches": true,
+  "backup_directory": "/Users/huichao/PycharmProjects/AI_Interview/var/backups/production_schema_audit_20261227T155532Z",
+  "comparison_policy": {
+    "integer_display_width": "ignored; does not affect integer storage or range",
+    "foreign_key_names": "auto-generated names compared by full ordered columns, target and update/delete rules",
+    "indexes_columns_defaults_comments_collations": "compared"
+  }
 }

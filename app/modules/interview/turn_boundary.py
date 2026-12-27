@@ -81,7 +81,9 @@ class TurnBoundaryService(Service):
         # The cache contains no raw transcript; the encrypted value is only a small
         # validated decision. Ownership/state and consents are rechecked on every hit.
         digest = hashlib.sha256((text + "\0" + question_turn.id).encode()).hexdigest()
-        key = f"turn-boundary:{self.uid}:{turn.id}:{digest}"
+        # A later acoustic pause can disambiguate a previously uncertain ending.
+        # Keep positive verdicts stable, but re-evaluate negative ones shortly.
+        key = f"turn-boundary-v2:{self.uid}:{turn.id}:{digest}"
         cached = self.rt.cache.get(key)
         if cached:
             return {**self.decrypt_json(cached), **({"transcript": text} if data.asset_id else {}), "revision": data.revision}
@@ -100,7 +102,7 @@ class TurnBoundaryService(Service):
             decision = self.rt.ai(
                 self.db, self.uid, "turn_boundary",
                 {"question": self.rt.security.decrypt(question_turn.question_encrypted), "transcript": text,
-                 "language": row.config_json["language"]},
+                 "language": row.config_json["language"], "silence_ms": data.silence_ms},
                 TurnBoundaryDecision, interview_id=row.id, turn_id=turn.id, request_id=self.rid, validate=validate,
             )
             result["complete"] = decision["complete"] and decision["confidence"] >= 0.9
@@ -111,5 +113,5 @@ class TurnBoundaryService(Service):
             result["available"] = False
         # Do not cache raw recovery text as part of the shared semantic verdict.
         verdict = {name: value for name, value in result.items() if name != "transcript"}
-        self.rt.cache.put(key, self.encrypt_json(verdict), 30 if result["available"] else 1)
+        self.rt.cache.put(key, self.encrypt_json(verdict), 30 if result["complete"] else 2 if result["available"] else 1)
         return result

@@ -79,6 +79,7 @@ class IdentityService(Service):
         return {"logged_out": True}
 
     def view(self, user):
+        from app.db.wechat_repository import binding_view
         from app.modules.accounts.service import AccountService
         from app.modules.billing.service import credit_balances
         from app.modules.membership.service import MembershipService
@@ -105,6 +106,7 @@ class IdentityService(Service):
             "login_phone": self.rt.security.decrypt(account.login_phone_encrypted)
             if account and account.login_phone_encrypted else None,
             "has_phone_password": bool(account and account.login_phone_hash and account.password_hash),
+            "wechat_binding": binding_view(self.db, user.id, self.rt.settings.wechat_app_id),
             "nickname": user.nickname,
             "status": user.status,
             **credit_balances(self.db, user),

@@ -37,13 +37,23 @@ def test_question_audio_is_owner_scoped_cached_and_recreated_after_expiry(client
     assert first["id"] == second["id"] and provider.tts_calls == 1
     assert first["media_type"] == "TTS" and first["download_url"]
     assert client.get(first["download_url"]).content == wav_bytes()
+    assert first["playback_url"].startswith(path + "/content")
+    playback = client.get(first["playback_url"], headers=headers)
+    assert playback.status_code == 200 and playback.content == wav_bytes()
+    assert playback.headers["content-type"] == "audio/wav"
+    assert "no-store" in playback.headers["cache-control"]
+    assert client.get(first["playback_url"]).status_code == 401
+    assert client.get(first["playback_url"], headers=other).status_code == 404
     with rt.db.session() as db:
         assert db.scalar(select(func.count()).select_from(MediaAsset).where(MediaAsset.user_id == uid)) == 1
         db.get(MediaAsset, first["id"]).expires_at = utcnow() - timedelta(seconds=1)
+    assert client.get(first["playback_url"], headers=headers).status_code == 410
+    assert provider.tts_calls == 1  # GET never incurs synthesis charges.
     renewed = data(client.post(path, headers=headers))
     assert renewed["id"] != first["id"] and provider.tts_calls == 2
     data(client.delete("/api/v1/users/me/consents/AI_PROCESSING", headers=headers))
     assert client.post(path, headers=headers).status_code == 403
+    assert client.get(first["playback_url"], headers=headers).status_code == 403
     assert provider.tts_calls == 2
 
 

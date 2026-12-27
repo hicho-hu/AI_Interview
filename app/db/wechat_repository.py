@@ -2,7 +2,7 @@
 
 import secrets
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from app.db.models import User
@@ -32,6 +32,20 @@ def identity_for_subject(db, subject_hash, app_id, legacy_hash):
         return row
     except IntegrityError:
         return db.scalar(select(WeChatIdentity).where(WeChatIdentity.subject_hash == subject_hash).with_for_update())
+
+
+def binding_view(db, uid, app_id):
+    bound = db.scalar(select(WeChatIdentity.id).where(
+        WeChatIdentity.user_id == uid, WeChatIdentity.app_id == app_id).limit(1)) is not None
+    return {"bound": bound, "display_name": "已绑定微信账号" if bound else "未绑定微信账号"}
+
+
+def bind_owner(db, identity_id, uid):
+    # Compare-and-set protects ownership even on the optional SQLite backend.
+    return db.execute(update(WeChatIdentity).where(
+        WeChatIdentity.id == identity_id,
+        or_(WeChatIdentity.user_id.is_(None), WeChatIdentity.user_id == uid),
+    ).values(user_id=uid)).rowcount
 
 
 def attempts(db, ip_hash, since):

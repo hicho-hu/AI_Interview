@@ -44,7 +44,7 @@ def verified_transcript(rt, uid, turn_id, proof_id, asset):
         return None
 
 
-async def transcribe_socket(ws, interview_id):
+async def transcribe_socket(ws, interview_id, *, practice_scope=None):
     rt = ws.app.state.runtime
     await ws.accept()
     upstream = None
@@ -128,6 +128,8 @@ async def transcribe_socket(ws, interview_id):
         analysis_task = asyncio.create_task(analyze_current(text, revision))
 
     def authorize(token, requested_turn):
+        if practice_scope:
+            return practice_scope.authorize(token, requested_turn)
         with rt.db.session() as db:
             user, _ = IdentityService(rt, db).authenticate(token)
             require(user.status == "ACTIVE", "AUTH_UNAUTHORIZED", "账号不可用", 401)
@@ -224,7 +226,7 @@ async def transcribe_socket(ws, interview_id):
         first = await asyncio.wait_for(ws.receive_json(), timeout=5)
         token = first.get("token", "")
         requested_turn = first.get("turn_id", "")
-        protocol = 2 if first.get("protocol") == 2 else 1
+        protocol = 2 if first.get("protocol") == 2 and not practice_scope else 1
         supplement_to_turn_id = first.get("supplement_to_turn_id")
         require(supplement_to_turn_id is None or (isinstance(supplement_to_turn_id, str) and len(supplement_to_turn_id) <= 36),
                 "INVALID_REQUEST", "补充轮次格式无效")
@@ -299,16 +301,14 @@ async def transcribe_socket(ws, interview_id):
                     503,
                 )
                 proof_id = new_id()
-                rt.cache.put(
-                    f"live-asr:{uid}:{turn_id}:{proof_id}",
-                    rt.security.encrypt(
-                        json.dumps(
-                            {"text": text, "sha256": hashlib.sha256(pcm).hexdigest()}, ensure_ascii=False
-                        )
-                    ),
-                    600,
-                )
-                rt.cache.put(f"live-asr-latest:{uid}:{turn_id}", proof_id, 600)
+                if not practice_scope:
+                    rt.cache.put(
+                        f"live-asr:{uid}:{turn_id}:{proof_id}",
+                        rt.security.encrypt(json.dumps(
+                            {"text": text, "sha256": hashlib.sha256(pcm).hexdigest()}, ensure_ascii=False)),
+                        600,
+                    )
+                    rt.cache.put(f"live-asr-latest:{uid}:{turn_id}", proof_id, 600)
                 await send_event({"type": "complete", "text": text, "transcript_id": proof_id})
                 success = True
                 break
@@ -345,7 +345,7 @@ async def transcribe_socket(ws, interview_id):
                         AICallLog(
                             user_id=uid,
                             interview_id=interview_id,
-                            turn_id=turn_id if db.get(Turn, turn_id) else None,
+                            turn_id=turn_id if not practice_scope and db.get(Turn, turn_id) else None,
                             provider="compatible",
                             model=rt.settings.realtime_asr_model,
                             call_type="asr",
@@ -358,6 +358,7 @@ async def transcribe_socket(ws, interview_id):
                                 "asr_duration_ms": duration,
                                 "asr_provider": "qwen-realtime",
                                 "cost_source": "configured_rate",
+                                **({"practice_session_id": practice_scope.sid} if practice_scope else {}),
                             },
                         )
                     )

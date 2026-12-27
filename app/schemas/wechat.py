@@ -2,7 +2,12 @@ from typing import Literal, Optional
 
 from pydantic import Field
 
+from app.schemas.contracts import DTO
 from app.schemas.sms import PhoneInput, PhoneProof
+
+
+class WeChatBinding(DTO):
+    code: str = Field(min_length=1, max_length=512)
 
 
 class WeChatPhoneCode(PhoneInput):

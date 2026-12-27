@@ -60,7 +60,7 @@ class PhoneLogin(PhoneProof):
 
 
 class PhoneRegister(PhoneLogin):
-    password: str = Field(min_length=10, max_length=128)
+    password: Optional[str] = Field(None, min_length=10, max_length=128)
     nickname: str = Field("面试练习者", min_length=1, max_length=80)
     invite_code: Optional[str] = Field(None, max_length=24)
     promotion_code: Optional[str] = Field(None, max_length=24)

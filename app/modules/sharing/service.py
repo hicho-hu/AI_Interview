@@ -29,12 +29,48 @@ QUESTIONS = (
 DEFAULT_QUESTION = (
     "面对一个目标尚不明确且时间有限的任务，你会如何澄清需求、拆解工作、识别风险并验证交付结果？"
 )
+WELCOME_OFFER = "注册送3次通用面试权益"
+SHARE_COPY = {
+    "INVITE": (
+        "面试怕被追问？先和AI练一场",
+        "简历上的经历，面试时怎么讲清楚？围绕目标岗位和经历，练回答、接追问，答完再看复盘建议。",
+    ),
+    "REPORT": (
+        "我的AI面试复盘来了，你也来练一场？",
+        "哪些回答讲清楚了，哪些还值得展开？我刚完成了一场AI模拟面试，也邀请你来练练自己的表达。",
+    ),
+    "CHALLENGE": (
+        "这道面试题，你能接住几轮追问？",
+        "别只在心里想答案。说清思路，接住AI的追问，答完查看复盘建议。换作是你，会怎么答？",
+    ),
+    "BANK": (
+        "大厂面试题，先来实战答一遍",
+        "看过答案，不如亲自答一遍。从这道题开始，练思路、练表达，再看看AI会怎么追问。",
+    ),
+    "ACHIEVEMENT": (
+        "面试表达靠练习，一起来打卡？",
+        "把脑海里的思路，练成能说清楚的回答。这是我的面试练习记录，邀请你一起积累进步。",
+    ),
+    "HELP": (
+        "这道面试题，帮我看看怎么答更清楚？",
+        "同一道题，也许你有不同的思路。来看看题目，给我一点建议，也可以自己试着答一遍。",
+    ),
+}
+
+
+def share_title(value, scene=None):
+    value = SHARE_COPY.get(scene, (value, ""))[0]
+    return value if WELCOME_OFFER in value else f"{WELCOME_OFFER}｜{value}"
 
 
 class ShareService(Service):
     def public(self, token):
         row = repo.get_link(self.db, token)
         snapshot = self.decrypt_json(row["snapshot_encrypted"])
+        # Decorate legacy snapshots on read too; no historical data rewrite.
+        snapshot["title"] = share_title(snapshot["title"], row["scene"])
+        snapshot["description"] = SHARE_COPY.get(row["scene"], SHARE_COPY["INVITE"])[1]
+        snapshot["welcome_offer"] = WELCOME_OFFER
         return {
             "token": token,
             "scene": row["scene"],
@@ -51,7 +87,7 @@ class ShareService(Service):
             user = self.db.get(User, self.uid)
             snapshot = {
                 "brand": "天天AI面试",
-                "title": "面试前，先让 AI 面试官考考你",
+                "title": SHARE_COPY["INVITE"][0],
                 "disclaimer": "训练评分仅供参考，不代表招聘方评价或录用概率。",
             }
             invitation = GrowthService(self.rt, self.db, self.uid).invitation().code
@@ -71,7 +107,6 @@ class ShareService(Service):
                         409,
                     )
                     content = self.decrypt_json(report.content_encrypted)
-                    snapshot["title"] = "我的 AI 面试成绩出炉了，来试试你能拿多少分"
                     snapshot["mock"] = content.get("is_mock", False)
                     if data.show_score:
                         snapshot["score"] = report.overall_score
@@ -110,7 +145,7 @@ class ShareService(Service):
                     # generic scenarios, with a preview before sending.
                     raw = (turn.competency + " " + self.rt.security.decrypt(turn.question_encrypted)).lower()
                     question = next((text for word, text in QUESTIONS if word in raw), DEFAULT_QUESTION)
-                    snapshot.update(title="这道面试题，你会怎么回答？", question=question, generalized=True)
+                    snapshot.update(question=question, generalized=True)
             elif data.scene == "BANK":
                 from app.db import question_practice_repository as practice
                 from app.modules.question_practice.service import QuestionPracticeService
@@ -133,7 +168,6 @@ class ShareService(Service):
                 )
                 source_id, question = data.question_id, source["question_text"]
                 snapshot.update(
-                    title="一道值得练习的面试题，邀请你来挑战",
                     question=question,
                     question_id=data.question_id,
                     company_id=data.company_id,
@@ -147,11 +181,14 @@ class ShareService(Service):
                 if not data.show_score:
                     progress.pop("first_score")
                     progress.pop("latest_score")
-                snapshot.update(title="每一次练习，都离目标更近一步", growth=progress)
+                snapshot.update(growth=progress)
             if data.show_nickname:
                 snapshot["nickname"] = user.nickname
             if data.scene == "REPORT":
                 snapshot["challenge_title"] = "邀请好友挑战同类面试题"
+            snapshot["title"] = share_title(snapshot["title"], data.scene)
+            snapshot["description"] = SHARE_COPY[data.scene][1]
+            snapshot["welcome_offer"] = WELCOME_OFFER
             token = secrets.token_urlsafe(18)
             repo.insert(
                 self.db,

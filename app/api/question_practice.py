@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Header, Query, Request
+from fastapi import APIRouter, Depends, Header, Query, Request, Response, WebSocket
 
 from app.api.dependencies import current_user, db_session, ok, service
 from app.db import question_practice_repository as repo
@@ -9,6 +9,14 @@ from app.schemas.contracts import Envelope
 from app.schemas.question_practice import PracticeAnswer, PracticeStart, PracticeTranscription
 
 router = APIRouter(prefix="/question-practice", tags=["大厂真题实操"])
+
+
+@router.websocket("/sessions/{sid}/live-transcription")
+async def live_transcription(websocket: WebSocket, sid: str):
+    from app.modules.interview.transcription import transcribe_socket
+    from app.modules.question_practice.transcription import PracticeCaptionScope
+
+    await transcribe_socket(websocket, None, practice_scope=PracticeCaptionScope(websocket.app.state.runtime, sid))
 
 
 @router.get("/companies", response_model=Envelope)
@@ -109,6 +117,14 @@ def transcribe(
 def question_audio(sid: str, round_no: int, request: Request,
                    db=Depends(db_session, scope="function"), user=Depends(current_user)):
     return ok(request, service(PracticeSpeechService, request, db, user).ensure(sid, round_no))
+
+
+@router.get("/sessions/{sid}/rounds/{round_no}/audio/content")
+def question_audio_content(sid: str, round_no: int, request: Request,
+                           db=Depends(db_session, scope="function"), user=Depends(current_user)):
+    audio, mime = service(PracticeSpeechService, request, db, user).content(sid, round_no)
+    return Response(audio, media_type=mime,
+                    headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
 
 
 @router.get("/sessions/{sid}/explanation", response_model=Envelope)

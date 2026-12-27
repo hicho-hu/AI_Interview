@@ -82,6 +82,21 @@ def test_a_grammatical_sentence_is_not_necessarily_an_ended_answer(client):
     assert len(provider.calls) == 1
 
 
+def test_negative_verdict_expires_so_a_longer_pause_can_be_reconsidered(client, monkeypatch):
+    import time
+
+    headers, _, _, provider, path = boundary(client)
+    moment = [time.time()]
+    monkeypatch.setattr("app.core.cache.time.time", lambda: moment[0])
+    provider.complete = False
+    answer = "我通过索引优化降低了接口的响应耗时。"
+    assert not data(check(client, path, headers, answer, silence=1400))["complete"]
+    provider.complete = True
+    moment[0] += 3
+    assert data(check(client, path, headers, answer, silence=8000))["complete"]
+    assert len(provider.calls) == 2 and provider.calls[-1]["silence_ms"] == 8000
+
+
 def test_poor_but_complete_answers_are_allowed_to_end_without_forcing_a_story(client):
     headers, _, _, _, path = boundary(client)
     assert data(check(client, path, headers, "这个我不熟悉，不知道怎么回答。"))["complete"] is True
