@@ -13,6 +13,7 @@ class TurnBoundaryInput(DTO):
     revision: int = Field(ge=0, le=1_000_000_000)
     proactive: bool = False
     supplement_to_turn_id: Optional[str] = Field(None, max_length=36)
+    asset_id: Optional[str] = Field(None, max_length=36, description="实时识别中断时自动上传的本轮录音快照；仅转写判断，不提交回答")
 
 
 class TurnBoundaryDecision(DTO):

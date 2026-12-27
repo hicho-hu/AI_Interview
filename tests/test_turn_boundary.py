@@ -5,7 +5,7 @@ from app.core.errors import BusinessError
 from app.db.models import Task, Turn
 from app.modules.interview.turn_boundary import speech_state
 from app.providers.ai import MockProvider
-from tests.conftest import data, login
+from tests.conftest import data, interview, login
 from tests.test_live_conversation import setup
 
 
@@ -126,3 +126,41 @@ def test_turn_boundary_checks_require_owner_current_turn_and_valid_request(clien
 @pytest.mark.parametrize("text", ["我还没说完", "我没有说完", "我刚才提到了‘我回答完了’这句话。"])
 def test_quoted_or_negated_finish_words_do_not_count_as_explicit_end(text):
     assert speech_state(text) != "FINISHED"
+
+
+def test_recovery_transcribes_a_scoped_snapshot_without_submitting_and_caches_asr(client):
+    from tests.test_live_conversation import upload_audio
+    headers, uid, row, provider, path = boundary(client)
+    base = provider.invoke
+    calls = []
+
+    def invoke(operation, payload, schema):
+        if operation == "asr":
+            calls.append(operation)
+            return {"data": {"text": "我通过联合索引将接口响应时间降低至两百毫秒。", "confidence": 0.98,
+                             "language": "zh-CN", "duration_ms": 1000}}
+        return base(operation, payload, schema)
+
+    provider.invoke = invoke
+    asset = upload_audio(client, uid, row, b"\x01\x00" * 16000)
+    body = {"transcript": "", "asset_id": asset, "revision": 7, "silence_ms": 3000}
+    for _ in range(2):
+        result = data(client.post(path, headers=headers, json=body))
+        assert result["complete"] is True and "联合索引" in result["transcript"]
+        assert result["revision"] == 7
+    assert calls == ["asr"]
+    with client.app.state.runtime.db.session() as db:
+        turn = db.get(Turn, row["current_question"]["id"])
+        assert turn.status == "WAITING_ANSWER" and turn.transcript_encrypted is None
+
+
+def test_recovery_rejects_another_interview_or_owner_asset(client):
+    from tests.test_live_conversation import upload_audio
+    headers, uid, row, _, path = boundary(client)
+    asset = upload_audio(client, uid, row, b"\x01\x00" * 16000)
+    other, _ = login(client, "recovery-other-owner")
+    assert client.post(path, headers=other, json={"transcript":"", "asset_id":asset, "revision":1, "silence_ms":3000}).status_code == 404
+    other_row = interview(client, headers, key="recovery-second")
+    data(client.post(f"/api/v1/interviews/{other_row['id']}/start", headers=headers))
+    other_path = f"/api/v1/interviews/{other_row['id']}/turns/{other_row['current_question']['id']}/answer-boundary"
+    assert client.post(other_path, headers=headers, json={"transcript":"", "asset_id":asset, "revision":1, "silence_ms":3000}).status_code == 409

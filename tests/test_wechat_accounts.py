@@ -77,6 +77,7 @@ def test_phone_registration_is_shared_with_web_and_rewards_once(client, wechat, 
     proof = phone_code(client, sms, begin(client))
     result = data(complete(client, proof))
     assert result["user"]["phone_verified"] and result["consents_recorded"]
+    assert result["is_new_user"] is True
     assert result["user"]["uid"].isdigit() and int(result["user"]["uid"]) >= 10_000_000
     assert data(complete(client, proof)) == result
     assert complete(client, {**proof, "nickname": "同键换参"}).status_code == 409
@@ -104,6 +105,7 @@ def test_existing_web_phone_links_without_duplicate_user_or_reward(client, wecha
     proof = phone_code(client, sms, pending)
     result = data(complete(client, proof))
     assert result["user"]["uid"] == web["user"]["uid"]
+    assert result["is_new_user"] is False
     assert result["user"]["remaining_interviews"] == web["user"]["remaining_interviews"]
     with client.app.state.runtime.db.session() as db:
         assert db.scalar(select(func.count()).select_from(User)) == 1

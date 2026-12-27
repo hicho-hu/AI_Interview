@@ -5,9 +5,14 @@ import re
 import time
 
 from app.core.errors import BusinessError, require
+from app.core.security import utcnow
+from app.db.models import MediaAsset
+from app.db.repository import owned
 from app.modules.identity.service import IdentityService
 from app.modules.interview.service import InterviewService
+from app.modules.media.service import aware
 from app.modules.shared import Service
+from app.schemas.contracts import Transcript
 from app.schemas.turn_boundary import TurnBoundaryDecision
 
 PUNCTUATION = " \t\r\n，。！？、；：,.!?;:…"
@@ -32,6 +37,30 @@ def speech_state(text):
 
 
 class TurnBoundaryService(Service):
+    def recover_transcript(self, row, turn, asset_id):
+        asset = owned(self.db, MediaAsset, asset_id, self.uid)
+        require(asset.interview_id == row.id and asset.turn_id == turn.id and asset.media_type == "AUDIO"
+                and asset.status == "READY" and aware(asset.expires_at) > utcnow(),
+                "MEDIA_INVALID_ASSET", "自动恢复录音不属于当前作答或已过期", 409)
+        key = f"turn-recovery:{self.uid}:{turn.id}:{asset.id}"
+        cached = self.rt.cache.get(key)
+        if cached:
+            return self.decrypt_json(cached)["text"]
+        require(self.rt.cache.hit(f"turn-recovery-rate:{self.uid}", 6),
+                "RATE_LIMITED", "语音识别正在恢复，请稍候", 429)
+        result = self.rt.ai(
+            self.db, self.uid, "asr",
+            {"file_url": self.rt.storage.url(asset), "object_key": asset.object_key,
+             "mime_type": asset.mime_type, "language": row.config_json["language"],
+             "duration_ms": asset.duration_ms},
+            Transcript, interview_id=row.id, turn_id=turn.id, request_id=self.rid,
+        )
+        text = result["text"].strip()
+        require(text and (result.get("confidence") is None or result["confidence"] >= 0.6),
+                "LIVE_ASR_UNAVAILABLE", "暂未识别到清晰回答，正在继续聆听", 503)
+        self.rt.cache.put(key, self.encrypt_json({"text": text}), 600)
+        return text
+
     def check(self, interview_id, turn_id, data):
         interviews = InterviewService(self.rt, self.db, self.uid, self.rid)
         row = interviews.get(interview_id)
@@ -41,8 +70,10 @@ class TurnBoundaryService(Service):
                 "INTERVIEW_INVALID_STATE", "当前轮次不可判断作答结束", 409)
         IdentityService(self.rt, self.db, self.uid).require_consents("PRIVACY", "TERMS", "AI_PROCESSING", "MICROPHONE")
         question_turn = interviews.supplement_parent(row, turn, data.supplement_to_turn_id) if data.supplement_to_turn_id else turn
-        text = data.transcript.strip()
+        text = self.recover_transcript(row, turn, data.asset_id) if data.asset_id else data.transcript.strip()
         result = {"revision": data.revision, "complete": False, "available": True, "wait_ms": 1200}
+        if data.asset_id:
+            result["transcript"] = text
         if (data.silence_ms < 400 and not data.proactive) or speech_state(text) == "WAIT":
             return result
         if speech_state(text) == "FINISHED":
@@ -53,12 +84,12 @@ class TurnBoundaryService(Service):
         key = f"turn-boundary:{self.uid}:{turn.id}:{digest}"
         cached = self.rt.cache.get(key)
         if cached:
-            return {**self.decrypt_json(cached), "revision": data.revision}
+            return {**self.decrypt_json(cached), **({"transcript": text} if data.asset_id else {}), "revision": data.revision}
         # Speculative checks cannot consume the budget reserved for the actual
         # acoustic pause at the end of a long answer.
         lane, limit = ("preview", 12) if data.proactive else ("pause", 8)
         require(self.rt.cache.hit(f"turn-boundary-rate:{self.uid}:{lane}:{int(time.time() // 60)}", limit),
-                "RATE_LIMITED", "作答结束判断过于频繁，请继续作答或确认提交", 429)
+                "RATE_LIMITED", "正在继续聆听，请稍候自动接续", 429)
 
         def validate(value):
             ending = value["ending"].strip()
@@ -78,5 +109,7 @@ class TurnBoundaryService(Service):
         except BusinessError:
             # A missing/slow model never turns silence into a completed answer.
             result["available"] = False
-        self.rt.cache.put(key, self.encrypt_json(result), 30 if result["available"] else 5)
+        # Do not cache raw recovery text as part of the shared semantic verdict.
+        verdict = {name: value for name, value in result.items() if name != "transcript"}
+        self.rt.cache.put(key, self.encrypt_json(verdict), 30 if result["available"] else 1)
         return result

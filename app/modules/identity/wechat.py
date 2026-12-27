@@ -137,7 +137,9 @@ class WeChatIdentityService:
             binding = repo.identity(db, pending.identity_id, lock=True)
             require(not binding.user_id or (user and binding.user_id == user.id),
                     "WECHAT_ALREADY_BOUND", "微信已关联其他账号，请重新微信登录", 409)
+            is_new_user = user is None
             result = service._apply(db, "LOGIN" if user else "REGISTER", payload, digest, user, account)
+            result["is_new_user"] = is_new_user
             user = phones.user(db, result["user"]["id"])
             binding.user_id = user.id
             identity = IdentityService(self.rt, db, user.id)

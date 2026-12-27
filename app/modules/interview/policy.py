@@ -18,7 +18,8 @@ class InterviewPolicyEngine:
         return {"max_same_topic_followups": min(2, self.config["max_follow_ups"]),
                 "remaining_same_topic_followups": max(0, min(2, self.config["max_follow_ups"]) - self.follow_count),
                 "instructions": "每轮只问一个核心问题；优先最近一至两家公司和候选人主动提到的技术，"
-                "不重复已经解释清楚的细节；连续无法回答时换一个切入点或进入下一题，不公布评分和答案。"}
+                "公司经历只限最近一至两家，经历题含追问最多占50%；其余按JD发散考察岗位能力。"
+                "不重复本次及此前面试已问的题目；连续无法回答时换一个切入点或进入下一题，不公布评分和答案。"}
 
     def enforce(self, decision):
         result = dict(decision)

@@ -7,8 +7,8 @@ from collections import Counter
 
 from app.core.errors import require
 
-VERSION = "2.0"
-WEIGHTS = {"recent_company": 35, "previous_company": 20, "jd_match": 20, "technical": 15, "general": 10}
+VERSION = "2.1"
+WEIGHTS = {"recent_company": 30, "previous_company": 15, "jd_match": 25, "technical": 20, "general": 10}
 TECHNOLOGIES = {
     "Redis": ("redis",),
     "MySQL": ("mysql",),
@@ -113,10 +113,19 @@ def _allocate(count, weights, latest, previous):
             donor = max(donors, key=lambda item: quotas[item] - ideal[item])
             quotas[donor] -= 1
             quotas[key] += 1
+    # Work experience is capped at half of the main questions, including small plans.
+    while quotas["recent_company"] + quotas["previous_company"] > count // 2:
+        donor = max(("recent_company", "previous_company"), key=lambda item: quotas[item])
+        quotas[donor] -= 1
+        recipient = max(("jd_match", "technical", "general"),
+                        key=lambda item: (ideal[item] - quotas[item]) if quotas[item] < upper[item] else -1000)
+        quotas[recipient] += 1
     return quotas
 
 
-def build_blueprint(career, job_title, jd, profile, seniority, config):
+def build_blueprint(career, job_title, jd, profile, seniority, config, variation=None):
+    variation = variation or {}
+    rotation = variation.get("sequence", 0)
     raw = career.get("resume_excerpt", "")
     resume = career.get("resume") or {}
     employers = [
@@ -170,7 +179,7 @@ def build_blueprint(career, job_title, jd, profile, seniority, config):
     if not latest_available:
         weights = dict(recent_company=0, previous_company=0, jd_match=45, technical=35, general=20)
     elif not previous_relevant:
-        weights.update(recent_company=55, previous_company=0)
+        weights.update(recent_company=45, previous_company=0)
     if config["interview_type"] == "TECHNICAL":
         donor = "recent_company" if weights["recent_company"] else "jd_match"
         weights[donor] -= 10
@@ -190,6 +199,8 @@ def build_blueprint(career, job_title, jd, profile, seniority, config):
     ]
     if not targets:
         targets = [_evidence(jd)[:100]]
+    shift = rotation % len(targets)
+    targets = targets[shift:] + targets[:shift]
     management = bool(
         re.search(r"经理|主管|总监|管理岗|负责人|manager|head of|director|team lead", job_title, re.I)
         or re.search(r"团队管理|管理.{0,8}团队|带领.{0,8}团队|manage.{0,15}team", jd, re.I)
@@ -210,9 +221,10 @@ def build_blueprint(career, job_title, jd, profile, seniority, config):
             config["interview_type"],
         ]
     )
-    context_id = hashlib.sha256(context.encode()).hexdigest()[:16]
+    context_id = hashlib.sha256((context + str(variation.get("session_id", ""))).encode()).hexdigest()[:16]
     return {
         "version": VERSION,
+        "variation": variation,
         "base_weights": dict(WEIGHTS),
         "effective_weights": weights,
         "target_question_count": count,
@@ -220,6 +232,7 @@ def build_blueprint(career, job_title, jd, profile, seniority, config):
         "quotas": quotas,
         "context_id": context_id,
         "employers": employers,
+        "excluded_employers": career.get("excluded_employers", []),
         "previous_relevant": previous_relevant,
         "answer_experience": answer_experience,
         "no_employment_declared": denied_work,
@@ -274,8 +287,21 @@ def planning_slots(blueprint, count):
             for key, weight in blueprint["effective_weights"].items()
             if weight and (key != "technical" or coverage[key] < 2)
         ]
+        if coverage["recent_company"] + coverage["previous_company"] >= (len(buckets) + 1) // 2:
+            eligible = [key for key in eligible if key not in ("recent_company", "previous_company")]
         key = max(eligible, key=lambda key: blueprint["effective_weights"][key] / (coverage[key] + 1))
         buckets.append(key)
+    # Start with a role question when a resume is available, then alternate.
+    if blueprint["employers"] or blueprint["answer_experience"]:
+        experience = [key for key in buckets if key in ("recent_company", "previous_company")]
+        others = [key for key in buckets if key not in ("recent_company", "previous_company")]
+        buckets = []
+        while others or experience:
+            if others:
+                buckets.append(others.pop(0))
+            if experience:
+                buckets.append(experience.pop(0))
+    rotation = blueprint.get("variation", {}).get("sequence", 0)
     seen, slots = Counter(), []
     for index, bucket in enumerate(buckets[:count]):
         occurrence = seen[bucket]
@@ -301,13 +327,13 @@ def planning_slots(blueprint, count):
             angles = (
                 ANGLES if bucket == "recent_company" else ["岗位相关项目与能力成长", "职责变化与方案取舍"]
             )
-            objective = angles[occurrence % len(angles)]
+            objective = angles[(occurrence + rotation) % len(angles)]
             keywords += [objective, "个人贡献", "验证结果"]
         elif bucket == "technical":
             source = "resume" if has_skill(blueprint["resume_text"], keyword) else "jd"
             evidence = [_evidence(blueprint["resume_text"], keyword)] if source == "resume" else []
             keywords = [keyword, "原理", "边界", "权衡", "验证"]
-            angle = "原理与应用取舍" if occurrence == 0 else "复杂故障与效果验证"
+            angle = ["原理与应用取舍", "复杂故障与效果验证", "约束变化与方案调整", "风险边界与验证依据"][(occurrence + rotation) % 4]
             objective = f"考察{keyword}的{angle}"
         elif bucket == "general":
             objective = (
@@ -319,10 +345,11 @@ def planning_slots(blueprint, count):
                     else "技术决策、复杂问题解决与项目推动"
                 )
             )
+            objective += "：" + ["协作分歧的处理", "约束条件下的决策", "结果验证与复盘", "优先级调整", "信息不完整时的判断"][(occurrence + rotation) % 5]
             keywords = [objective, "个人行动", "结果验证"]
         else:
-            objective = "验证目标岗位核心职责与能力要求"
-            jd_evidence = blueprint["jd_requirements"][occurrence % len(blueprint["jd_requirements"])]
+            objective = ["核心任务的方案设计", "关键约束下的优先级", "风险边界与质量保障", "效果验证与持续改进", "异常场景的恢复处理", "需求变化时的方案调整", "资源限制与成本权衡", "交付验收与质量标准", "规模变化后的适用边界", "关键步骤的验证证据", "协作接口和责任划分", "可维护性与改进空间"][(occurrence + rotation) % 12]
+            jd_evidence = blueprint["jd_requirements"][(occurrence + rotation) % len(blueprint["jd_requirements"])]
             keywords = [blueprint["job_title"], jd_evidence[:100], "具体行动"]
         if index == 0 and not blueprint["employers"] and not blueprint["answer_experience"]:
             category, objective = (
@@ -357,6 +384,9 @@ def planning_slots(blueprint, count):
 
 def validate_question(question, slot, blueprint, previous=()):
     text = question["text"]
+    require(not any(company in text.split("\n\n（题目来源：")[0]
+                    for company in blueprint.get("excluded_employers", [])),
+            "AI_OUTPUT_INVALID", "工作经历问题不得回溯到最近两家以外的公司", 502)
     require(question["jd_evidence"] in blueprint["jd_text"], "AI_OUTPUT_INVALID", "问题缺少 JD 原文依据", 502)
 
     def normalize(value):
@@ -541,48 +571,48 @@ def grounded_question(slot, payload):
     en = payload["config"]["language"] == "en-US"
     title = payload["job_title"]
     evidence = slot["jd_evidence"]
-    n = slot["sequence"]
+    lens = slot["evaluation_objective"]
     if slot["category"] == "career_overview":
         context = "结合简历，" if slot["source"] == "resume" else ""
         text = (
-            f"For the {title} role, introduce your two most recent employers, dates, responsibilities and one project. If you have no employment history, describe an internship or relevant project."
+            f"For the {title} role, briefly introduce your two most recent employers and dates, then discuss {lens} through one relevant project. If new to employment, use an internship or study project."
             if en
-            else f"针对{title}岗位，请{context}简要介绍您最近两家公司的就职时间、职责与代表项目；若尚无工作经历，请介绍实习或相关项目。"
+            else f"针对{title}岗位，请{context}简要说明最近两家公司的任职时间，再选一段相关经历谈谈{lens}；没有工作经历可结合实习或学习项目。"
         )
     elif slot["category"] == "work_experience":
         company = slot["company"] or (
             "the relevant experience you just described" if en else "你刚才介绍的相关项目或经历"
         )
         text = (
-            f"At {company}, use example {n} to explain your own actions and tradeoffs for this requirement: {evidence}. What evidence supports the result?"
+            f"At {company}, discuss {lens} in a real example relevant to this role requirement: {evidence}. What did you do and how did you verify it?"
             if en
-            else f"请围绕{company}，结合岗位要求“{evidence}”，从{slot['evaluation_objective']}角度介绍第{n}个具体案例、个人行动和验证依据。"
+            else f"在{company}的相关经历中，请选一个体现{lens}的案例，说明你的行动及依据；岗位关注点是“{evidence}”。"
         )
     elif slot["category"] == "technical":
         skill = slot["keywords"][0]
         if slot["source"] == "resume":
             text = (
-                f"Your resume lists {skill}. Explain its mechanism, boundaries and verification in a role-relevant scenario (question {n}); mention a real example if available."
+                f"Your resume lists {skill}. Discuss {lens} in a role-relevant scenario, with your reasoning and verification. Explain the reasoning without assuming work experience."
                 if en
-                else f"简历列出了{skill}，请结合岗位场景说明其工作原理、适用边界与验证方法（第{n}题）；如有实际项目，请补充真实应用。"
+                else f"围绕简历中的{skill}，请从{lens}切入，说明岗位相关场景的处理思路与验证依据，说明判断理由。"
             )
         else:
             text = (
-                f"This role requires {skill}. Without assuming prior experience, explain a hypothetical solution, tradeoffs and verification for scenario {n}."
+                f"This role requires {skill}. In a hypothetical scenario, discuss {lens}, the solution and its verification without assuming prior experience."
                 if en
-                else f"目标岗位要求{skill}，本题不预设你有相关工作经验；请针对第{n}个假设场景说明方案、边界、取舍和验证方法。"
+                else f"目标岗位要求{skill}，请针对假设场景谈谈{lens}，说明方案、取舍与验证；本题不预设你有相关经验。"
             )
     elif slot["category"] == "general":
         text = (
-            f"Describe a real example of collaboration or decision making relevant to {title}, including your role and evidence of the outcome (question {n})."
+            f"For a hypothetical collaboration or decision-making challenge in the {title} role, discuss {lens}, your approach and how you would evaluate the outcome."
             if en
-            else f"针对{title}岗位，请用一个真实案例说明{slot['evaluation_objective']}，重点介绍个人行动与结果验证（第{n}题）。"
+            else f"假设你在{title}岗位遇到协作或决策难题，请围绕{lens}说明处理思路，以及如何判断处理效果。"
         )
     else:
         text = (
-            f"For requirement {n}: {evidence}, explain your approach and verification. Use a real example if available; otherwise label your answer hypothetical."
+            f"For requirement {evidence}, discuss {lens}, your approach and verification. Label hypothetical scenarios clearly."
             if en
-            else f"针对第{n}项岗位要求“{evidence}”，请说明处理方案和验证方法；有真实案例可结合案例，没有则明确按假设场景作答。"
+            else f"针对岗位要求“{evidence}”，请设计一个假设场景，围绕{lens}说明处理方案和验证方法。"
         )
     return {
         "text": text,

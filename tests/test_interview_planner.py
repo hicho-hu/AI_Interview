@@ -134,12 +134,12 @@ def test_thirty_minute_plan_focuses_recent_two_with_interleaved_technical_questi
     assert bp["base_weights"] == WEIGHTS
     assert Counter(slot["allocation_bucket"] for slot in slots) == {
         "recent_company": 3,
-        "previous_company": 2,
-        "jd_match": 2,
+        "previous_company": 1,
+        "jd_match": 3,
         "technical": 2,
         "general": 1,
     }
-    assert [slot["sequence"] for slot in slots if slot["category"] == "technical"] == [2, 7]
+    assert [slot["sequence"] for slot in slots if slot["category"] == "technical"] == [1, 5]
     assert plan["resume_analysis"]["recent_company"] == "丙科技有限公司"
     assert plan["resume_analysis"]["previous_company"] == "乙科技有限公司"
     assert "甲科技有限公司" not in " ".join(q["text"] for q in plan["questions"])
@@ -203,7 +203,7 @@ def test_candidates_without_work_history_use_verified_projects_or_jd(overview, h
     if not has_project:
         assert all(slot["category"] != "work_experience" for slot in slots)
     general = next(slot for slot in slots if slot["category"] == "general")
-    assert general["evaluation_objective"] == "沟通协作与问题解决"
+    assert general["evaluation_objective"].startswith("沟通协作与问题解决")
 
 
 def test_jd_only_skill_is_a_hypothetical_ability_check_and_false_experience_is_rejected():
@@ -244,7 +244,7 @@ def test_jd_specific_skills_do_not_require_a_hardcoded_technology_entry():
 
 def test_invented_projects_and_cross_company_technology_are_rejected():
     bp = blueprint()
-    slot = planning_slots(bp, 10)[0]
+    slot = next(s for s in planning_slots(bp, 10) if s["category"] == "work_experience")
     base = {"competency": "个人贡献", "question_type": "项目", "jd_evidence": "负责 Python API 开发"}
     with pytest.raises(BusinessError, match="未出现的项目"):
         validate_question({**base, "text": "在丙科技有限公司，你负责交易系统的哪些模块？"}, slot, bp)
@@ -258,11 +258,12 @@ def test_bank_cannot_replace_career_questions_or_assert_unverified_experience():
     bp = blueprint()
     slots = planning_slots(bp, 10)
     item = {"question_text": "Redis 如何保证缓存一致性？"}
-    assert not eligible_bank(item, slots[0], bp)
-    assert eligible_bank(item, slots[1], bp)
-    assert not eligible_bank(item, slots[3], bp)  # This JD slot covers Python APIs, not Redis.
-    assert not eligible_bank({"question_text": "在你负责的 Redis 项目中如何保证缓存一致性？"}, slots[1], bp)
-    assert not eligible_bank({"question_text": "Redis 与 Spring Boot 的项目整合有哪些风险？"}, slots[1], bp)
+    assert not eligible_bank(item, next(s for s in slots if s["category"] == "work_experience"), bp)
+    technical = next(s for s in slots if s["category"] == "technical" and s["keywords"][0] == "Redis")
+    assert eligible_bank(item, technical, bp)
+    assert not eligible_bank(item, next(s for s in slots if s["category"] == "jd_match" and "Python" in s["jd_evidence"]), bp)  # This JD slot covers Python APIs, not Redis.
+    assert not eligible_bank({"question_text": "在你负责的 Redis 项目中如何保证缓存一致性？"}, technical, bp)
+    assert not eligible_bank({"question_text": "Redis 与 Spring Boot 的项目整合有哪些风险？"}, technical, bp)
 
 
 @pytest.mark.parametrize(
@@ -345,14 +346,14 @@ def test_all_modes_share_the_same_source_backed_planner(client, mode):
     assert plan["resume_analysis"]["recent_company"] == "丙科技有限公司"
     assert Counter(q["company"] for q in plan["questions"] if q["category"] == "work_experience") == {
         "丙科技有限公司": 3,
-        "乙科技有限公司": 2,
+        "乙科技有限公司": 1,
     }
     assert row["current_question"]["question"] == plan["questions"][0]["text"]
     if mode != "TEXT":
         assert row["current_question"]["question_audio"]["download_url"]
     with runtime.db.session() as db:
         stored = db.scalar(select(InterviewPlan).where(InterviewPlan.interview_id == row["id"]))
-        assert stored.prompt_version == "2.0"
+        assert stored.prompt_version == "2.1"
 
 
 def test_dynamic_followup_receives_active_objective_directions_and_actual_answer(client):
@@ -382,12 +383,18 @@ def test_dynamic_followup_receives_active_objective_directions_and_actual_answer
         )
     )
     updated = data(client.get(path, headers=headers))
+    # The opening chronology counts as an experience question, so move to a role
+    # question before allowing another experience followup to exceed 50%.
+    assert updated["current_question"]["turn_type"] == "QUESTION"
+    data(client.post(path + "/turns/" + updated["current_question"]["id"] + "/submit",
+                     headers={**headers, "Idempotency-Key": "follow-role"}, json={"text": answer}))
+    updated = data(client.get(path, headers=headers))
     assert updated["current_question"]["turn_type"] == "FOLLOW_UP"
     assert "Redis" in updated["current_question"]["question"]
     assert seen[0]["answer"] == answer
     assert seen[0]["current_question_plan"]["follow_up_directions"]
     assert seen[0]["current_question_plan"]["evaluation_objective"]
-    assert updated["current_question"]["main_index"] == 0
+    assert updated["current_question"]["main_index"] == 1
 
 
 def test_opening_answer_replans_pending_slots_using_project_evidence(client):
@@ -399,7 +406,7 @@ def test_opening_answer_replans_pending_slots_using_project_evidence(client):
     answer = (
         "我是应届生，没有工作经历，在毕业设计中完成了一个 Python 项目，个人负责接口开发、测试和性能验证。"
     )
-    for index in range(2):
+    for index in range(3):
         row = data(client.get(path, headers=headers))
         data(
             client.post(
@@ -409,7 +416,7 @@ def test_opening_answer_replans_pending_slots_using_project_evidence(client):
             )
         )
     updated = data(client.get(path, headers=headers))
-    question = updated["plan"]["questions"][2]
+    question = updated["plan"]["questions"][3]
     assert question["category"] == "work_experience" and question["company"] is None
     assert question["source"] == "answer" and question["resume_evidence"] == [answer]
     assert "公司" not in question["text"]
@@ -418,9 +425,9 @@ def test_opening_answer_replans_pending_slots_using_project_evidence(client):
 @pytest.mark.parametrize("operation", ["plan", "question", "decision"])
 def test_interview_system_policy_is_operation_scoped(operation):
     prompt = system_prompt(operation)
-    assert "最近公司35%" in prompt and "不是评分权重" in prompt
+    assert "最近公司30%" in prompt and "不是评分权重" in prompt
     assert "follow_up_directions" in prompt and "不编造" in prompt
-    assert "最近公司35%" not in system_prompt("report")
+    assert "最近公司30%" not in system_prompt("report")
 
 
 @pytest.mark.parametrize("gateway", [False, True])
@@ -443,4 +450,4 @@ def test_http_and_qwen_compatible_requests_include_the_planner_policy(monkeypatc
     provider = HTTPProvider(settings) if gateway else CompatibleProvider(settings, None)
     provider.invoke("plan", {}, Plan.model_json_schema())
     prompt = calls[0]["system_prompt"] if gateway else calls[0]["messages"][0]["content"]
-    assert "最近公司35%" in prompt and "planning_slots" in prompt
+    assert "最近公司30%" in prompt and "planning_slots" in prompt

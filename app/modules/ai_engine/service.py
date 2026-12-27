@@ -5,15 +5,23 @@ from sqlalchemy import select
 from app.core.errors import BusinessError, require
 from app.core.security import new_id, utcnow
 from app.core.state import transition
+from app.db.interview_repository import question_history
 from app.db.models import InterviewPlan, JobProfile, MediaAsset, ResumeAsset, Turn
 from app.modules.identity.service import IdentityService
+from app.modules.interview.diversity import (
+    balance_slot,
+    experience_slot,
+    fresh_grounded,
+    repeated,
+    require_fresh,
+    rotate_bank,
+)
 from app.modules.interview.pacing import time_budget
 from app.modules.interview.planner import (
     VERSION,
     annotate_plan,
     build_blueprint,
     eligible_bank,
-    grounded_question,
     planning_slots,
     skills_in,
     validate_question,
@@ -52,13 +60,32 @@ class EngineService(Service):
         structure = (
             resume_facts(raw) if raw else self.decrypt_json(resume.summary_encrypted, {}) if resume else {}
         )
+        employers = recent_employment(structure)
+        recent_names = {item["company"] for item in employers}
         return {
             "resume": structure,
-            "recent_employers": recent_employment(structure),
+            "recent_employers": employers,
+            "excluded_employers": [item["company"] for item in structure.get("employment_history", [])
+                                   if item["company"] not in recent_names],
             "resume_excerpt": raw,
             "career_overview": overview,
             "employment_focus": "优先最近一两段真实经历，技术与JD相关；未知事实先确认，不编造。",
         }
+
+    def diversity(self, row):
+        if not hasattr(self, "_question_histories"):
+            self._question_histories = {}
+        if row.id not in self._question_histories:
+            job = self.db.get(JobProfile, row.job_profile_id)
+            encrypted, count = question_history(self.db, self.uid, row.id, job.job_title)
+            stored = self.db.scalar(select(InterviewPlan).where(InterviewPlan.interview_id == row.id))
+            saved = self.decrypt_json(stored.plan_encrypted, {}) if stored else {}
+            self._question_histories[row.id] = {
+                "previous_questions": [self.rt.security.decrypt(text) for text in encrypted],
+                "variation": saved.get("diversity_policy", {}).get("variation")
+                or {"sequence": count, "session_id": row.id},
+            }
+        return self._question_histories[row.id]
 
     def blueprint(self, row, career):
         job = self.db.get(JobProfile, row.job_profile_id)
@@ -69,6 +96,7 @@ class EngineService(Service):
             self.decrypt_json(job.profile_encrypted),
             job.seniority,
             row.config_json,
+            variation=self.diversity(row)["variation"],
         )
 
     def bank_choice(self, items, slot, blueprint, previous):
@@ -79,6 +107,7 @@ class EngineService(Service):
                 question = validate_question(
                     self._bank_question(item, slot["jd_evidence"]), slot, blueprint, previous
                 )
+                require_fresh(question["text"], previous)
                 question = Question.model_validate(question).model_dump()
             except (BusinessError, ValueError):
                 continue
@@ -100,21 +129,23 @@ class EngineService(Service):
         blueprint = self.blueprint(row, career)
         slots = planning_slots(blueprint, row.config_json["question_count"])
         repairs = []
+        history = self.diversity(row)["previous_questions"]
 
         def validate(plan):
             require(len(plan["questions"]) == len(slots), "AI_OUTPUT_INVALID", "面试计划题数不符", 502)
-            previous = []
+            previous = list(history)
             repairs.clear()
             for index, question in enumerate(plan["questions"]):
                 slot = slots[index]
                 try:
                     question = validate_question(question, slot, blueprint, previous)
+                    require_fresh(question["text"], previous)
                 except BusinessError as error:
                     # Repair a bad slot, rather than repeatedly regenerating all valid questions.
                     question, selection = self.bank_choice(bank_items, slot, blueprint, previous)
                     if not question:
-                        candidate = grounded_question(slot, {"config": row.config_json, "job_title": job.job_title})
-                        question = Question.model_validate(validate_question(candidate, slot, blueprint, previous)).model_dump()
+                        candidate = fresh_grounded(slot, {"config": row.config_json, "job_title": job.job_title}, blueprint, previous)
+                        question = Question.model_validate(candidate).model_dump()
                     repairs.append({"sequence": index + 1, "reason_code": error.code,
                                     "source": "question_bank" if selection else "grounded_template"})
                 plan["questions"][index] = question
@@ -127,10 +158,12 @@ class EngineService(Service):
             self.decrypt_json(job.profile_encrypted),
             career,
             row.config_json["language"],
-            limit=row.config_json["question_count"],
+            previous=history,
+            limit=min(80, max(30, row.config_json["question_count"] * 5)),
             seniority=job.seniority,
             difficulty=row.config_json["difficulty"],
         )
+        bank_items = rotate_bank(bank_items, row.id)
         plan = self.rt.ai(
             self.db,
             self.uid,
@@ -144,6 +177,9 @@ class EngineService(Service):
                 **career,
                 "resume_excerpt": career["resume_excerpt"][:16000],
                 "planning_slots": slots,
+                "question_variation": self.diversity(row)["variation"],
+                "avoid_previous_questions": [text[:600] for text in history[:40]],
+                "diversity_policy": "在当前简历事实和JD范围内更换问题切入点、技术子主题和场景约束；不得只换措辞复用历史题目。工作经历只聚焦最近两家公司，经历题含追问控制在50%以内。",
                 "planning_weights": blueprint["base_weights"],
                 "weights_usage": "question_allocation_only_not_scoring",
                 "licensed_question_examples": [
@@ -166,7 +202,7 @@ class EngineService(Service):
         selections = {}
         used = set()
         for index, slot in enumerate(slots):
-            others = [q["text"] for position, q in enumerate(plan["questions"]) if position != index]
+            others = history + [q["text"] for position, q in enumerate(plan["questions"]) if position != index]
             question, selection = self.bank_choice(
                 [item for item in bank_items if item["id"] not in used], slot, blueprint, others
             )
@@ -174,6 +210,7 @@ class EngineService(Service):
                 plan["questions"][index] = question
                 selections[str(index)] = selection
                 used.add(selection["item_id"])
+        plan["diversity_policy"] = {"history_question_count": len(history), "variation": self.diversity(row)["variation"], "experience_max_ratio": 0.5}
         plan["bank_selections"] = selections
         annotate_plan(plan, blueprint)
         plan["planning_policy"]["generation_repairs"] = repairs
@@ -388,8 +425,14 @@ class EngineService(Service):
         else:
             job = self.db.get(JobProfile, row.job_profile_id)
 
+            history = self.diversity(row)["previous_questions"]
+
             def validate_decision(result):
                 if result["action"] != "FOLLOW_UP" or not result.get("question"):
+                    return
+                if (repeated(result["question"], history + [self.rt.security.decrypt(t.question_encrypted) for t in turns])
+                        or any(company in result["question"] for company in career["excluded_employers"])):
+                    result.update(action="NEXT_QUESTION", question=None, reason="避免重复提问或回溯更早公司经历")
                     return
                 allowed = set(
                     skills_in(
@@ -423,6 +466,8 @@ class EngineService(Service):
                         "jd_text": self.rt.security.decrypt(job.jd_encrypted),
                         "seniority": job.seniority,
                         "current_question_plan": active_plan,
+                        "avoid_previous_questions": [q[:600] for q in history[:20]],
+                        "experience_policy": "只针对最近一至两家公司追问；经历题含追问最多50%，其余切换到JD相关能力与场景，避免重复历史题。",
                         "time_budget": budget,
                         "question": self.rt.security.decrypt(turn.question_encrypted),
                         "answer": text,
@@ -457,6 +502,12 @@ class EngineService(Service):
                     "reason": "实时模型暂不可用，使用保底追问；不据此生成评分或能力结论", "answer_summary": text[:160],
                 }
                 publish("notice", turn_id=turn.id, code="REALTIME_FALLBACK", text="模型响应暂时较慢，面试将使用备用提问继续。")
+        asked_slots = [planned_questions[t.main_index] if t.main_index < len(planned_questions) else {}
+                       for t in turns if t.turn_type in ("QUESTION", "FOLLOW_UP")]
+        if (decision["action"] == "FOLLOW_UP" and experience_slot(active_plan)
+                and (sum(experience_slot(q) for q in asked_slots) + 1) * 2 > len(asked_slots) + 1):
+            decision = {**decision, "action": "NEXT_QUESTION", "question": None,
+                        "reason": "经历类问题达到50%上限，切换岗位能力主题"}
         decision = policy.enforce(decision)
         # LLM cannot unilaterally terminate a session before server-side limits.
         if decision["action"] == "FINISH" and not end_session and budget["can_ask"]:
@@ -482,7 +533,7 @@ class EngineService(Service):
             bank = plan_content
             index = turn.main_index + 1
             blueprint = self.blueprint(row, career)
-            slot = planning_slots(blueprint, index + 1)[index]
+            slot = balance_slot(planning_slots(blueprint, index + 1)[index], blueprint, asked_slots)
             planned = bank["questions"][index] if index < len(bank["questions"]) else None
             # Answers to the opening chronology question can change the focus of
             # later questions. Replan each stale slot before it is asked.
@@ -490,10 +541,11 @@ class EngineService(Service):
                 bank.get("planning_policy") and planned.get("planner_slot_id") != slot["planner_slot_id"]
             ):
                 job = self.db.get(JobProfile, row.job_profile_id)
-                previous = [self.rt.security.decrypt(t.question_encrypted) for t in turns]
+                previous = self.diversity(row)["previous_questions"] + [self.rt.security.decrypt(t.question_encrypted) for t in turns]
 
                 def validate(question):
                     normalized = validate_question(question, slot, blueprint, previous)
+                    require_fresh(normalized["text"], previous)
                     question.update(normalized)
 
                 from app.modules.question_bank import QuestionBankService
@@ -504,10 +556,11 @@ class EngineService(Service):
                     career,
                     config["language"],
                     previous=previous,
-                    limit=8,
+                    limit=40,
                     seniority=job.seniority,
                     difficulty=config["difficulty"],
                 )
+                candidates = rotate_bank(candidates, row.id)
                 used = {item["item_id"] for item in bank.get("bank_selections", {}).values()}
                 question, selection = self.bank_choice(
                     [item for item in candidates if item["id"] not in used], slot, blueprint, previous
@@ -533,7 +586,8 @@ class EngineService(Service):
                                 "planning_slot": slot,
                                 "time_budget": time_budget(config, orchestration.elapsed(row)),
                                 "question_number": index + 1,
-                                "previous_questions": previous,
+                                "previous_questions": [q[:600] for q in previous[:50]],
+                                "question_variation": self.diversity(row)["variation"],
                                 "recent_answers": [
                                     self.rt.security.decrypt(t.transcript_encrypted)
                                     for t in turns[-4:]
@@ -547,10 +601,10 @@ class EngineService(Service):
                             validate=validate,
                         )
                     except BusinessError as exc:
-                        if not live_sink.get() or exc.code not in ("AI_PROVIDER_BUSY", "AI_CIRCUIT_OPEN", "AI_OUTPUT_INVALID"):
+                        if exc.code not in ("AI_PROVIDER_BUSY", "AI_CIRCUIT_OPEN", "AI_OUTPUT_INVALID"):
                             raise
-                        candidate = grounded_question(slot, {"config": config, "job_title": job.job_title})
-                        question = Question.model_validate(validate_question(candidate, slot, blueprint, previous)).model_dump()
+                        candidate = fresh_grounded(slot, {"config": config, "job_title": job.job_title}, blueprint, previous)
+                        question = Question.model_validate(candidate).model_dump()
                         publish("notice", turn_id=turn.id, code="REALTIME_FALLBACK", text="模型响应暂时较慢，面试将使用已校验的备用题目继续。")
                 if index >= len(bank["questions"]):
                     bank["questions"].append(question)
