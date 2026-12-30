@@ -2,8 +2,9 @@ from datetime import timedelta
 
 from app.core.errors import BusinessError, require
 from app.core.security import new_id, utcnow
-from app.db.interview_repository import closing_audio
+from app.db.interview_repository import closing_audio, closing_interview
 from app.db.models import MediaAsset
+from app.modules.identity.service import IdentityService
 from app.modules.interview.pacing import closing_text
 from app.modules.media.service import MediaService
 from app.modules.shared import Service
@@ -21,8 +22,34 @@ class ClosingService(Service):
         asset = self.asset(row) if ended and row.mode != "TEXT" else None
         return {
             "closing_message": closing_text(row.config_json["language"]) if ended else None,
-            "closing_audio": MediaService(self.rt, self.db, self.uid).view(asset) if asset else None,
+            "closing_audio": {
+                **MediaService(self.rt, self.db, self.uid).view(asset),
+                "playback_url": f"/api/v1/interviews/{row.id}/closing-audio/content",
+            } if asset else None,
         }
+
+    def finished_interview(self, interview_id, *, lock=False):
+        row = closing_interview(self.db, interview_id, self.uid, lock=lock)
+        require(row, "RESOURCE_NOT_FOUND", "面试不存在", 404)
+        require(row.status in ("FINISHING", "COMPLETED", "REPORT_FAILED"),
+                "INTERVIEW_INVALID_STATE", "面试尚未结束", 409)
+        return row
+
+    def retry_speech(self, interview_id):
+        # Serialize regeneration against other playback recovery requests.
+        row = self.finished_interview(interview_id, lock=True)
+        if row.mode != "TEXT" and not self.asset(row):
+            IdentityService(self.rt, self.db, self.uid).require_consents("PRIVACY", "TERMS", "AI_PROCESSING")
+            return self.ensure(row)
+        return self.view(row)
+
+    def content(self, interview_id):
+        row = self.finished_interview(interview_id)
+        asset = self.asset(row) if row.mode != "TEXT" else None
+        require(asset, "INTERVIEW_CLOSING_AUDIO_UNAVAILABLE", "结束语音频暂不可用", 410)
+        audio = self.rt.storage.read(asset.object_key)
+        require(0 < len(audio) <= 10 * 1024 * 1024, "MEDIA_INVALID_FORMAT", "结束语音频无效", 502)
+        return audio, asset.mime_type
 
     def ensure(self, row):
         text = closing_text(row.config_json["language"])

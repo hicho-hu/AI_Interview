@@ -1,12 +1,13 @@
 from datetime import datetime
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Header, Query, Request, WebSocket
+from fastapi import APIRouter, Depends, Header, Query, Request, Response, WebSocket
 from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 
 from app.api.dependencies import current_user, db_session, ok, service
 from app.db.models import Interview, Task
+from app.modules.interview.closing import ClosingService
 from app.modules.interview.service import InterviewService
 from app.modules.privacy.service import PrivacyService
 from app.schemas.contracts import Answer, Envelope, Finish, InterviewInput
@@ -49,6 +50,8 @@ def history(
 ):
     from app.db.repository import page_query
 
+    svc = service(InterviewService, request, db, user)
+    svc.expire_owned()
     stmt = select(Interview).where(Interview.user_id == user.id, Interview.deleted_at.is_(None))
     if job_profile_id:
         stmt = stmt.where(Interview.job_profile_id == job_profile_id)
@@ -129,6 +132,18 @@ def finish(
 ):
     svc = service(InterviewService, request, db, user)
     return ok(request, svc.finish(svc.get(interview_id), data.reason, idempotency_key))
+
+
+@router.post("/interviews/{interview_id}/closing-audio", response_model=Envelope)
+def closing_audio(interview_id: str, request: Request, db=Depends(db_session, scope="function"), user=Depends(current_user)):
+    return ok(request, service(ClosingService, request, db, user).retry_speech(interview_id))
+
+
+@router.get("/interviews/{interview_id}/closing-audio/content")
+def closing_audio_content(interview_id: str, request: Request, db=Depends(db_session, scope="function"), user=Depends(current_user)):
+    audio, mime = service(ClosingService, request, db, user).content(interview_id)
+    return Response(audio, media_type=mime,
+                    headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
 
 
 @router.get("/interviews/{interview_id}/turns", response_model=Envelope)

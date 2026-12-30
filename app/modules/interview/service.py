@@ -1,5 +1,6 @@
 from sqlalchemy import select
 
+from app.core.ai_disclosure import disclose_ai_content
 from app.core.errors import require
 from app.core.security import utcnow
 from app.core.state import transition
@@ -16,7 +17,22 @@ class InterviewService(Service):
     def get(self, interview_id):
         row = owned(self.db, Interview, interview_id, self.uid)
         require(not row.deleted_at, "RESOURCE_NOT_FOUND", "面试不存在", 404)
+        self.expire_lifetime(row)
         return row
+
+    def expire_lifetime(self, row):
+        from app.modules.interview.lifecycle import due
+
+        if due(row):
+            self.schedule_report(row, lifetime_expired=True)
+            return True
+        return False
+
+    def expire_owned(self):
+        from app.db.interview_repository import timeout_candidates
+
+        for row in timeout_candidates(self.db, utcnow(), self.uid):
+            self.expire_lifetime(row)
 
     def create(self, data, key):
         def create_once():
@@ -68,6 +84,9 @@ class InterviewService(Service):
         return max(0, (aware(end) - aware(row.started_at)).total_seconds() - row.paused_seconds)
 
     def view(self, row):
+        from app.modules.interview.lifecycle import fields
+
+        self.expire_lifetime(row)
         self.rt.cache.put(
             f"interview:state:{row.id}",
             self.encrypt_json(
@@ -104,6 +123,7 @@ class InterviewService(Service):
             "prepare_task_id": row.prepare_task_id,
             "report_task_id": row.report_task_id,
             "failure_code": row.failure_code,
+            **fields(row),
             "conversation_features": self.conversation_features(row),
             **ClosingService(self.rt, self.db, self.uid, self.rid).view(row),
         }
@@ -112,6 +132,15 @@ class InterviewService(Service):
         media = MediaService(self.rt, self.db, self.uid)
         question_asset = self.db.get(MediaAsset, turn.question_asset_id) if turn.question_asset_id else None
         answer_asset = self.db.get(MediaAsset, turn.answer_asset_id) if turn.answer_asset_id else None
+        segments = []
+        task = self.db.get(Task, turn.task_id) if turn.task_id else None
+        if task and task.user_id == self.uid and task.event_type == "PROCESS_ANSWER":
+            ids = self.decrypt_json(task.payload_encrypted, {}).get("asset_ids", [])
+            if len(ids) > 1:
+                for asset_id in ids:
+                    asset = self.db.get(MediaAsset, asset_id)
+                    if asset and asset.user_id == self.uid and asset.turn_id == turn.id:
+                        segments.append(media.view(asset))
         return {
             "id": turn.id,
             "turn_no": turn.turn_no,
@@ -127,6 +156,7 @@ class InterviewService(Service):
             "task_id": turn.task_id,
             "question_audio": media.view(question_asset) if question_asset else None,
             "answer_media": media.view(answer_asset) if answer_asset else None,
+            **({"answer_media_segments": segments} if segments else {}),
         }
 
     def conversation_features(self, row):
@@ -144,6 +174,10 @@ class InterviewService(Service):
         }
 
     def start(self, row):
+        from app.modules.interview.lifecycle import LIFETIME_EXPIRED
+
+        if self.expire_lifetime(row) or row.failure_code == LIFETIME_EXPIRED:
+            return self.view(row)
         if row.status == "READY":
             transition(row, "IN_PROGRESS")
             row.started_at = utcnow()
@@ -156,6 +190,10 @@ class InterviewService(Service):
         return self.view(row)
 
     def pause(self, row):
+        from app.modules.interview.lifecycle import LIFETIME_EXPIRED
+
+        if self.expire_lifetime(row) or row.failure_code == LIFETIME_EXPIRED:
+            return self.view(row)
         if row.status == "PAUSED":
             return self.view(row)
         transition(row, "PAUSED")
@@ -164,6 +202,10 @@ class InterviewService(Service):
         return self.view(row)
 
     def resume(self, row):
+        from app.modules.interview.lifecycle import LIFETIME_EXPIRED
+
+        if self.expire_lifetime(row) or row.failure_code == LIFETIME_EXPIRED:
+            return self.view(row)
         if row.status == "IN_PROGRESS":
             return self.view(row)
         transition(row, "IN_PROGRESS")
@@ -223,7 +265,7 @@ class InterviewService(Service):
                         turn.transcript_encrypted = self.rt.security.encrypt(text)
                         turn.confidence = None
                 require(
-                    sum(a.duration_ms for a in assets) <= 180000, "MEDIA_TOO_LONG", "单次回答累计最长 3 分钟"
+                    sum(a.duration_ms for a in assets) <= 7200000, "MEDIA_TOO_LONG", "回答超过本场面试可用时长"
                 )
             else:
                 turn.transcript_encrypted = self.rt.security.encrypt(data.text)
@@ -264,7 +306,7 @@ class InterviewService(Service):
     def finish(self, row, reason, key):
         return self.idem(f"finish:{row.id}", key, {"reason": reason}, lambda: self.schedule_report(row))
 
-    def schedule_report(self, row):
+    def schedule_report(self, row, *, lifetime_expired=False):
         if row.status in ("FINISHING", "COMPLETED", "REPORT_FAILED") and row.report_task_id:
             return {
                 "task_id": row.report_task_id,
@@ -274,23 +316,39 @@ class InterviewService(Service):
         require(row.status in ("IN_PROGRESS", "PAUSED"), "INTERVIEW_INVALID_STATE", "面试不可结束", 409)
         turns = self.turns(row)
         require(
-            not any(t.status in ("SUBMITTED", "TRANSCRIBING", "ANALYZING", "FAILED") for t in turns),
+            lifetime_expired or not any(t.status in ("SUBMITTED", "TRANSCRIBING", "ANALYZING", "FAILED") for t in turns),
             "INTERVIEW_ANSWER_PROCESSING",
             "回答正在处理或需重试，请稍后结束",
             409,
         )
+        ended_at = utcnow()
+        if lifetime_expired:
+            from app.modules.interview.lifecycle import LIFETIME_EXPIRED, deadline
+
+            ended_at = deadline(row)
+            row.failure_code = LIFETIME_EXPIRED
+            for turn in turns:
+                if turn.status in ("SUBMITTED", "TRANSCRIBING", "ANALYZING", "FAILED"):
+                    task = self.db.get(Task, turn.task_id) if turn.task_id else None
+                    if task and task.status != "SUCCEEDED":
+                        task.status, task.error_code = "CANCELLED", LIFETIME_EXPIRED
+                    # Preserve verifiable transcribed answers without inventing
+                    # missing ones; untranscribed recordings remain owned assets.
+                    turn.status = "COMPLETED" if turn.transcript_encrypted else "FAILED"
+            self.audit(LIFETIME_EXPIRED, row.id)
         if row.paused_at:
-            row.paused_seconds += int((utcnow() - aware(row.paused_at)).total_seconds())
+            row.paused_seconds += max(0, int((ended_at - aware(row.paused_at)).total_seconds()))
             row.paused_at = None
         transition(row, "FINISHING")
-        row.ended_at = utcnow()
+        row.ended_at = ended_at
         snapshot = self.snapshot(turns)
         row.report_task_id = self.task("GENERATE_REPORT", row.id, {"turns": snapshot}).id
         self.audit("INTERVIEW_FINISHED", row.id)
         return {
             "task_id": row.report_task_id,
             "report_status": row.status,
-            **ClosingService(self.rt, self.db, self.uid, self.rid).ensure(row),
+            **(ClosingService(self.rt, self.db, self.uid, self.rid).view(row) if lifetime_expired
+               else ClosingService(self.rt, self.db, self.uid, self.rid).ensure(row)),
         }
 
     def snapshot(self, turns):
@@ -358,7 +416,7 @@ class InterviewService(Service):
         report = self.db.scalar(stmt.order_by(Report.report_version.desc()).limit(1))
         if not report:
             return {**progress, "report": None}
-        result = self.decrypt_json(report.content_encrypted)
+        result = disclose_ai_content(self.decrypt_json(report.content_encrypted))
         result.update(
             {
                 "id": report.id,

@@ -2,6 +2,7 @@ import hashlib
 import secrets
 from datetime import timedelta
 
+from app.core.ai_disclosure import AI_TRAINING_DISCLAIMER, disclose_ai_content
 from app.core.errors import require
 from app.core.security import new_id, utcnow
 from app.db import share_repository as repo
@@ -66,7 +67,7 @@ def share_title(value, scene=None):
 class ShareService(Service):
     def public(self, token):
         row = repo.get_link(self.db, token)
-        snapshot = self.decrypt_json(row["snapshot_encrypted"])
+        snapshot = disclose_ai_content(self.decrypt_json(row["snapshot_encrypted"]))
         # Decorate legacy snapshots on read too; no historical data rewrite.
         snapshot["title"] = share_title(snapshot["title"], row["scene"])
         snapshot["description"] = SHARE_COPY.get(row["scene"], SHARE_COPY["INVITE"])[1]
@@ -88,7 +89,7 @@ class ShareService(Service):
             snapshot = {
                 "brand": "天天AI面试",
                 "title": SHARE_COPY["INVITE"][0],
-                "disclaimer": "训练评分仅供参考，不代表招聘方评价或录用概率。",
+                "disclaimer": AI_TRAINING_DISCLAIMER,
             }
             invitation = GrowthService(self.rt, self.db, self.uid).invitation().code
             snapshot["invite_code"] = invitation

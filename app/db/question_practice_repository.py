@@ -112,3 +112,14 @@ def cached_question_audio(db, uid, asset_id):
     return db.scalar(select(MediaAsset).where(
         MediaAsset.id == asset_id, MediaAsset.user_id == uid, MediaAsset.media_type == "TTS",
         MediaAsset.status == "READY", MediaAsset.expires_at > utcnow(), MediaAsset.deleted_at.is_(None)))
+
+
+def cached_closing_audio(db, uid, sid):
+    from app.core.security import utcnow
+    from app.db.models import MediaAsset
+
+    return db.scalar(select(MediaAsset).where(
+        MediaAsset.practice_session_id == sid, MediaAsset.user_id == uid, MediaAsset.media_type == "TTS",
+        MediaAsset.filename.in_((f"practice-closing-{sid}.mp3", f"practice-closing-{sid}.wav")),
+        MediaAsset.status == "READY", MediaAsset.expires_at > utcnow(), MediaAsset.deleted_at.is_(None)
+    ).order_by(MediaAsset.created_at.desc()).limit(1))

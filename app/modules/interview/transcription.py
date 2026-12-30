@@ -15,6 +15,7 @@ from sqlalchemy import func, select
 from websocket import WebSocketException, WebSocketTimeoutException
 
 from app.core.errors import BusinessError, require
+from app.core.media_limits import ASR_CHUNK_SECONDS, RECORDING_MAX_MS
 from app.core.security import new_id, utcnow
 from app.db.models import AICallLog, Turn, User
 from app.modules.identity.service import IdentityService
@@ -50,7 +51,9 @@ async def transcribe_socket(ws, interview_id, *, practice_scope=None):
     upstream = None
     reader = None
     uid, turn_id, language = None, None, None
-    started, pcm = time.monotonic(), bytearray()
+    started, pcm_bytes = time.monotonic(), 0
+    pcm_digest = hashlib.sha256()
+    provider_bytes, provider_epoch = 0, 0
     completed, success = asyncio.Event(), False
     pieces = {}
     final_items = set()
@@ -77,7 +80,7 @@ async def transcribe_socket(ws, interview_id, *, practice_scope=None):
             with rt.db.session() as db:
                 verdict = TurnBoundaryService(rt, db, uid).check(
                     interview_id, turn_id,
-                    TurnBoundaryInput(transcript=text[:6000], silence_ms=0, revision=version, proactive=True,
+                    TurnBoundaryInput(transcript=text[-6000:], silence_ms=0, revision=version, proactive=True,
                                       supplement_to_turn_id=supplement_to_turn_id),
                 )
             return verdict
@@ -169,12 +172,12 @@ async def transcribe_socket(ws, interview_id, *, practice_scope=None):
             )
             return user.id, requested_turn, row.config_json["language"], used, daily
 
-    async def receive_provider():
+    async def receive_provider(connection, epoch):
         nonlocal revision
         try:
             while True:
                 try:
-                    raw = await asyncio.to_thread(upstream.recv)
+                    raw = await asyncio.to_thread(connection.recv)
                 except WebSocketTimeoutException:
                     # Thinking can be longer than the transport's read timeout.
                     # Quiet time is not a lost connection or an ended answer.
@@ -192,7 +195,7 @@ async def transcribe_socket(ws, interview_id, *, practice_scope=None):
                     "conversation.item.input_audio_transcription.text",
                     "conversation.item.input_audio_transcription.completed",
                 ):
-                    item = event.get("item_id", "current")
+                    item = str(epoch) + ":" + str(event.get("item_id", "current"))
                     text = (
                         event.get("transcript", "")
                         if kind.endswith("completed")
@@ -208,7 +211,7 @@ async def transcribe_socket(ws, interview_id, *, practice_scope=None):
                     else:
                         final_items.discard(item)
                     combined = "".join(pieces.values())
-                    require(len(combined) <= 20000, "AI_OUTPUT_INVALID", "字幕超过限制", 502)
+                    require(len(combined) <= 100000, "AI_OUTPUT_INVALID", "字幕超过限制", 502)
                     await send_event(
                         {"type": "caption", "text": combined, "final": len(final_items) == len(pieces), "revision": revision}
                     )
@@ -249,7 +252,7 @@ async def transcribe_socket(ws, interview_id, *, practice_scope=None):
             503,
         )
         upstream = await asyncio.to_thread(qwen_realtime.connect, rt.settings, language)
-        reader = asyncio.create_task(receive_provider())
+        reader = asyncio.create_task(receive_provider(upstream, provider_epoch))
         while True:
             message = await asyncio.wait_for(ws.receive(), timeout=30)
             if message["type"] == "websocket.disconnect":
@@ -259,9 +262,25 @@ async def transcribe_socket(ws, interview_id, *, practice_scope=None):
                 require(
                     0 < len(data) <= 32768 and len(data) % 2 == 0, "MEDIA_INVALID_FORMAT", "实时音频格式无效"
                 )
-                pcm.extend(data)
-                require(len(pcm) <= 180 * 32000, "MEDIA_TOO_LONG", "单轮回答最长 3 分钟")
-                estimated = round(len(pcm) / 32000 / 60 * rt.settings.asr_cost_per_minute)
+                require(pcm_bytes + len(data) <= RECORDING_MAX_MS * 32,
+                        "MEDIA_TOO_LONG", "回答超过本场面试可用时长")
+                # Rotate the upstream ASR task, never the candidate's answer or
+                # client connection. Keep final text, order and proof across tasks.
+                if provider_bytes >= ASR_CHUNK_SECONDS * 32000:
+                    await asyncio.to_thread(upstream.send, json.dumps({"type": "session.finish", "event_id": new_id()}))
+                    await asyncio.wait_for(completed.wait(), timeout=10)
+                    require(not failure, "LIVE_ASR_UNAVAILABLE", "实时识别连接暂不可用", 503)
+                    await reader
+                    await asyncio.to_thread(upstream.close)
+                    completed.clear()
+                    provider_epoch += 1
+                    provider_bytes = 0
+                    upstream = await asyncio.to_thread(qwen_realtime.connect, rt.settings, language)
+                    reader = asyncio.create_task(receive_provider(upstream, provider_epoch))
+                pcm_bytes += len(data)
+                provider_bytes += len(data)
+                pcm_digest.update(data)
+                estimated = round(pcm_bytes / 32000 / 60 * rt.settings.asr_cost_per_minute)
                 require(
                     initial_cost + estimated < rt.settings.provider_cost_limit_microunits
                     and daily_cost + estimated < rt.settings.global_daily_cost_limit_microunits,
@@ -305,7 +324,7 @@ async def transcribe_socket(ws, interview_id, *, practice_scope=None):
                     rt.cache.put(
                         f"live-asr:{uid}:{turn_id}:{proof_id}",
                         rt.security.encrypt(json.dumps(
-                            {"text": text, "sha256": hashlib.sha256(pcm).hexdigest()}, ensure_ascii=False)),
+                            {"text": text, "sha256": pcm_digest.hexdigest()}, ensure_ascii=False)),
                         600,
                     )
                     rt.cache.put(f"live-asr-latest:{uid}:{turn_id}", proof_id, 600)
@@ -340,7 +359,7 @@ async def transcribe_socket(ws, interview_id, *, practice_scope=None):
         if uid:
             with rt.db.session() as db:
                 if db.get(User, uid):
-                    duration = round(len(pcm) / 32)
+                    duration = round(pcm_bytes / 32)
                     db.add(
                         AICallLog(
                             user_id=uid,

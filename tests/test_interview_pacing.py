@@ -98,6 +98,13 @@ def test_formal_closing_audio_is_idempotent_and_not_a_scored_turn(client):
     ended = data(client.get(path, headers=headers))
     assert ended["closing_audio"]["download_url"]
     assert client.get(ended["closing_audio"]["download_url"]).content == b"ID3-test-mp3"
+    playback = ended["closing_audio"]["playback_url"]
+    assert client.get(playback, headers=headers).content == b"ID3-test-mp3"
+    assert client.get(playback).status_code == 401
+    other, _ = login(client, "closing-other")
+    assert client.get(playback, headers=other).status_code == 404
+    assert client.post(path + "/closing-audio", headers=other).status_code == 404
+    assert data(client.post(path + "/closing-audio", headers=headers))["closing_audio"]["id"] == ended["closing_audio"]["id"]
     for key in ("finish", "finish-again"):
         data(
             client.post(
@@ -123,6 +130,26 @@ def test_formal_closing_audio_is_idempotent_and_not_a_scored_turn(client):
         )
     assert len(data(client.get(path + "/turns", headers=headers))["items"]) == 1
     assert len(data(client.get(path + "/report", headers=headers))["report"]["reviews"]) == 1
+
+
+def test_closing_speech_can_be_recovered_after_expiry_without_another_report(client):
+    headers, _ = login(client)
+    client.app.state.runtime.provider = SpeechFixture()
+    row = interview(client, headers, config={"mode": "VIDEO"})
+    path = "/api/v1/interviews/" + row["id"]
+    assert client.post(path + "/closing-audio", headers=headers).status_code == 409
+    data(client.post(path + "/start", headers=headers))
+    first = data(client.post(path + "/finish", headers={**headers, "Idempotency-Key": "finish"}, json={"reason": "USER"}))
+    with client.app.state.runtime.db.session() as db:
+        db.get(MediaAsset, first["closing_audio"]["id"]).expires_at = utcnow() - timedelta(seconds=1)
+    assert client.get(first["closing_audio"]["playback_url"], headers=headers).status_code == 410
+    recovered = data(client.post(path + "/closing-audio", headers=headers))
+    assert recovered["closing_audio"]["id"] != first["closing_audio"]["id"]
+    assert client.get(recovered["closing_audio"]["playback_url"], headers=headers).content == b"ID3-test-mp3"
+    with client.app.state.runtime.db.session() as db:
+        assert db.scalar(select(func.count()).select_from(Task).where(
+            Task.aggregate_id == row["id"], Task.event_type == "GENERATE_REPORT"
+        )) == 1
 
 
 @pytest.mark.parametrize("elapsed,short,can_ask", [(0, False, True), (810, True, True), (860, True, False)])

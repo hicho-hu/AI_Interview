@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 from sqlalchemy import select
 
+from app.core.ai_disclosure import AI_TRAINING_DISCLAIMER, disclose_ai_content
 from app.core.errors import require
 from app.core.security import new_id, utcnow
 from app.core.state import transition
@@ -14,6 +15,7 @@ from app.db.repository import owned
 from app.modules.identity.service import IdentityService
 from app.modules.media.service import aware
 from app.modules.question_practice.entitlements import PracticeEntitlements
+from app.modules.question_practice.speech import practice_closing_text
 from app.modules.shared import Service
 from app.schemas.contracts import Transcript
 from app.schemas.question_practice import PracticeFollowup, PracticeReport
@@ -87,8 +89,9 @@ class QuestionPracticeService(Service):
             "question": content.get("question"),
             "company": content.get("company"),
             "rounds": content.get("rounds", []),
+            "closing_message": practice_closing_text() if row["status"] in ("FINISHING", "COMPLETED", "REPORT_FAILED") else None,
             "position_code": content.get("position_code"),
-            "report": self.decrypt_json(row["report_encrypted"]),
+            "report": disclose_ai_content(self.decrypt_json(row["report_encrypted"])),
             "report_task": {"id": task.id, "status": task.status, "retry_count": task.retry_count,
                             "error_code": task.error_code} if task and task.user_id == self.uid else None,
             "voice_enabled": self.entitlements().rules()["voice_enabled"],
@@ -313,7 +316,7 @@ class QuestionPracticeService(Service):
         )
         scores = [d["score"] for d in report["dimensions"] if d["score"] is not None]
         report["overall_score"] = round(sum(scores) / len(scores), 1) if scores else None
-        report["disclaimer"] = "评分仅供训练参考，不代表招聘方评价或录用概率。"
+        report["disclaimer"] = AI_TRAINING_DISCLAIMER
         report["evaluation_version"] = "2.0"
         report["is_mock"] = self.rt.settings.provider_mode == "mock"
         transition(state, "COMPLETED")

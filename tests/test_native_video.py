@@ -176,3 +176,30 @@ def test_mux_uses_same_turn_audio_only(client, native_media):
         with pytest.raises(BusinessError) as failure:
             svc.complete(ids[1], UploadComplete(audio_asset_id=ids[0]))
         assert failure.value.code == "MEDIA_INVALID_SCOPE"
+
+
+def test_video_segment_mux_crops_the_corresponding_range_from_the_complete_answer(client, native_media):
+    headers, uid = login(client)
+    row = interview(client, headers, config={"mode": "VIDEO"})
+    data(client.post(f"/api/v1/interviews/{row['id']}/start", headers=headers))
+    video, short_audio = native_media
+    out = io.BytesIO()
+    with wave.open(io.BytesIO(short_audio), "rb") as source, wave.open(out, "wb") as target:
+        target.setparams(source.getparams())
+        target.writeframes(source.readframes(source.getnframes()) * 3)
+    rt = client.app.state.runtime
+    with rt.db.session() as db:
+        svc = MediaService(rt, db, uid)
+        metadata = {"interview_id": row["id"], "turn_id": row["current_question"]["id"]}
+        audio = out.getvalue()
+        ticket = svc.upload(UploadInput(filename="full.wav", content_type="audio/wav", media_type="AUDIO",
+                                        size=len(audio), duration_ms=3000, **metadata))
+        audio_row = db.get(MediaAsset, ticket["asset_id"])
+        rt.storage.put(audio_row.object_key, audio, "audio/wav")
+        svc.complete(audio_row.id, UploadComplete())
+        ticket = svc.upload(UploadInput(filename="segment.mp4", content_type="video/mp4", media_type="VIDEO",
+                                        size=len(video), duration_ms=1000, **metadata))
+        video_row = db.get(MediaAsset, ticket["asset_id"])
+        rt.storage.put(video_row.object_key, video, "video/mp4")
+        result = svc.complete(video_row.id, UploadComplete(audio_asset_id=audio_row.id, audio_offset_ms=2000))
+        assert result["status"] == "READY" and 950 <= result["duration_ms"] <= 1100

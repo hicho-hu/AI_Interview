@@ -162,6 +162,33 @@ def test_voice_asr_tts_and_private_media(client):
     assert data(client.get(path + "/report", headers=headers))["status"] == "COMPLETED"
 
 
+def test_session_recording_parts_expose_one_owner_scoped_recording_id(client):
+    headers, _ = login(client)
+    row = interview(client, headers, config={"mode": "VOICE", "question_count": 1})
+    data(client.post(f"/api/v1/interviews/{row['id']}/start", headers=headers))
+    first = "00000000-0000-4000-8000-000000000001"
+    second = "00000000-0000-4000-8000-000000000002"
+    for recording_id in (first, second):
+        upload(client, headers, wav_bytes(), {
+            "filename": f"interview-{recording_id}-audio.wav",
+            "content_type": "audio/wav", "media_type": "SESSION_AUDIO",
+            "duration_ms": 1000, "interview_id": row["id"],
+        })
+    upload(client, headers, b"WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nSynthetic\n", {
+        "filename": f"interview-{first}-captions.vtt",
+        "content_type": "text/vtt", "media_type": "SESSION_CAPTIONS",
+        "duration_ms": 1000, "interview_id": row["id"],
+    })
+    path = f"/api/v1/media?interview_id={row['id']}"
+    items = data(client.get(path, headers=headers))["items"]
+    recordings = {key: [item["media_type"] for item in items if item.get("recording_id") == key]
+                  for key in (first, second)}
+    assert recordings == {first: ["SESSION_AUDIO", "SESSION_CAPTIONS"], second: ["SESSION_AUDIO"]}
+    assert all(item.get("created_at") for item in items if item.get("recording_id"))
+    other, _ = login(client, identity="other-recording-owner")
+    assert data(client.get(path, headers=other))["items"] == []
+
+
 def test_low_asr_quality_clarifies_and_excludes_scoring(client):
     headers, _ = login(client)
     row = interview(client, headers, config={"mode": "VOICE", "question_count": 1, "max_clarifications": 1})

@@ -7,12 +7,15 @@ import tempfile
 from pathlib import Path
 
 from app.core.errors import BusinessError, require
+from app.core.media_limits import RECORDING_MAX_MS
 
 
 def mux_answer(
-    video, audio, duration_ms, *, ffmpeg_bin="ffmpeg", ffprobe_bin="ffprobe", maximum=32 * 1024 * 1024
+    video, audio, duration_ms, *, ffmpeg_bin="ffmpeg", ffprobe_bin="ffprobe", maximum=32 * 1024 * 1024,
+    audio_offset_ms=0,
 ):
-    require(0 < duration_ms <= 120000, "MEDIA_TOO_LONG", "视频单段最长 2 分钟")
+    require(0 < duration_ms <= RECORDING_MAX_MS, "MEDIA_TOO_LONG", "录像超过本场面试可用时长")
+    require(0 <= audio_offset_ms < RECORDING_MAX_MS, "MEDIA_DURATION_MISMATCH", "录像音轨起点无效")
     require(video[4:8] == b"ftyp", "MEDIA_INVALID_FORMAT", "视频必须为 MP4 格式", 415)
     try:
         with tempfile.TemporaryDirectory(prefix="answer-video-") as directory:
@@ -42,7 +45,7 @@ def mux_answer(
             info = json.loads(probe.stdout)
             source_duration = float(info.get("format", {}).get("duration", 0))
             require(
-                math.isfinite(source_duration) and 0 < source_duration <= 120,
+                math.isfinite(source_duration) and 0 < source_duration <= RECORDING_MAX_MS / 1000,
                 "MEDIA_TOO_LONG",
                 "录像实际时长超出范围",
                 415,
@@ -80,6 +83,8 @@ def mux_answer(
                     str(root / "video.mp4"),
                     "-protocol_whitelist",
                     "file,pipe",
+                    "-ss",
+                    str(audio_offset_ms / 1000),
                     "-i",
                     str(root / "audio.wav"),
                     "-map",

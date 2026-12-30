@@ -1,5 +1,6 @@
 from sqlalchemy import func, select
 
+from app.core.ai_disclosure import AI_TRAINING_DISCLAIMER
 from app.core.errors import require
 from app.core.state import transition
 from app.db.models import JobProfile, Report
@@ -123,7 +124,7 @@ class ReportService(Service):
                 data[key] = list(dict.fromkeys(v for p in parts for v in p[key]))[:10]
             data["job_match_feedback"] = "\n".join(p["job_match_feedback"] for p in parts)
             validate(data)
-        data["disclaimer"] = "评分仅为训练参考，不代表招聘方评价或录用概率。"
+        data["disclaimer"] = AI_TRAINING_DISCLAIMER
         data["unassessable_turn_ids"] = [t["turn_id"] for t in snapshot if t not in usable]
         data["original_turns"] = snapshot
         version = (

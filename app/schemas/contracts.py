@@ -80,14 +80,17 @@ class UploadComplete(DTO):
     audio_asset_id: Optional[str] = Field(
         None, max_length=36, description="小程序无声录像合轨所用音频资产，必须属于同一用户、面试和轮次"
     )
+    audio_offset_ms: Optional[int] = Field(
+        None, ge=0, le=7200000, description="自动分段录像对应完整回答音轨的起点，单位毫秒；不传则按整轮合轨"
+    )
     defer_processing: bool = Field(False, description="单轮视频合轨交给异步任务处理，实时问答无需等待")
 
 
 class Answer(DTO):
     text: Optional[Text] = Field(None, max_length=20000)
     asset_id: Optional[str] = None
-    asset_ids: Optional[list[str]] = Field(None, min_length=1, max_length=3)
-    client_duration_ms: Optional[int] = Field(None, ge=1, le=180000)
+    asset_ids: Optional[list[str]] = Field(None, min_length=1, max_length=240)
+    client_duration_ms: Optional[int] = Field(None, ge=1, le=7200000)
     live_transcript_id: Optional[str] = Field(None, max_length=36)
     end_session: bool = False
     supplement_to_turn_id: Optional[str] = Field(None, max_length=36, description="用户主动补充紧邻上一轮回答，原回答保持独立证据")
@@ -246,10 +249,10 @@ class ReportContent(DTO):
 
 
 class Transcript(DTO):
-    text: str = Field(max_length=20000)
+    text: str = Field(max_length=100000)
     confidence: Optional[float] = Field(None, ge=0, le=1)
     language: str
-    duration_ms: int = Field(ge=1, le=180000)
+    duration_ms: int = Field(ge=1, le=7200000)
 
 
 class SynthesizedAudio(DTO):

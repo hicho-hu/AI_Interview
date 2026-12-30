@@ -127,6 +127,18 @@ def question_audio_content(sid: str, round_no: int, request: Request,
                     headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
 
 
+@router.post("/sessions/{sid}/closing-audio", response_model=Envelope)
+def closing_audio(sid: str, request: Request, db=Depends(db_session, scope="function"), user=Depends(current_user)):
+    return ok(request, service(PracticeSpeechService, request, db, user).ensure_closing(sid))
+
+
+@router.get("/sessions/{sid}/closing-audio/content")
+def closing_audio_content(sid: str, request: Request, db=Depends(db_session, scope="function"), user=Depends(current_user)):
+    audio, mime = service(PracticeSpeechService, request, db, user).closing_content(sid)
+    return Response(audio, media_type=mime,
+                    headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
+
+
 @router.get("/sessions/{sid}/explanation", response_model=Envelope)
 def explanation(sid: str, request: Request, db=Depends(db_session, scope="function"), user=Depends(current_user)):
     return ok(request, service(PracticeExplanationService, request, db, user).get(sid))

@@ -68,3 +68,35 @@ def test_unavailable_speech_does_not_change_answer_or_create_empty_asset(client)
     assert current["rounds"] == session["rounds"] and current["status"] == "IN_PROGRESS"
     with client.app.state.runtime.db.session() as db:
         assert db.scalar(select(func.count()).select_from(MediaAsset).where(MediaAsset.user_id == uid)) == 0
+
+
+def test_practice_closing_is_readable_and_playable_once_the_answer_is_submitted(client):
+    headers, _ = login(client)
+    other, _ = login(client, "practice-closing-other")
+    company, questions = seed(client, 1)
+    session = data(start(client, headers, company, questions[0], "start"))
+    path = f"/api/v1/question-practice/sessions/{session['id']}"
+    assert session["closing_message"] is None
+    assert client.post(path + "/closing-audio", headers=headers).status_code == 409
+
+    class Speech(SpeechFixture):
+        calls = 0
+
+        def invoke(self, operation, payload, schema):
+            if operation == "tts":
+                self.calls += 1
+                assert "大厂真题实操" in payload["text"]
+                return {"data": {"audio_base64": base64.b64encode(wav_bytes()).decode(), "mime_type": "audio/wav"}}
+            return super().invoke(operation, payload, schema)
+
+    client.app.state.runtime.provider = provider = Speech()
+    ended = data(client.post(path + "/answers", headers={**headers, "Idempotency-Key": "end"},
+                             json={"round_no": 1, "text": "我会验证缓存的延迟与命中率。", "end_session": True}))
+    assert "祝您求职顺利" in ended["closing_message"]
+    first = data(client.post(path + "/closing-audio", headers=headers))
+    second = data(client.post(path + "/closing-audio", headers=headers))
+    assert first["id"] == second["id"] and provider.calls == 1
+    assert client.get(first["playback_url"], headers=headers).content == wav_bytes()
+    assert client.get(first["playback_url"], headers=other).status_code == 404
+    assert client.post(path + "/closing-audio", headers=other).status_code == 404
+    assert len(data(client.get(path, headers=headers))["rounds"]) == 1

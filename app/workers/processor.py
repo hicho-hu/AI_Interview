@@ -315,18 +315,13 @@ def expire_interviews(rt):
     from app.modules.interview.service import InterviewService
 
     with rt.db.session() as db:
-        rows = db.scalars(
-            select(Interview)
-            .where(
-                Interview.status == "IN_PROGRESS",
-                Interview.deleted_at.is_(None),
-                Interview.started_at < utcnow() - timedelta(minutes=15),
-            )
-            .with_for_update(skip_locked=True)
-            .limit(200)
-        ).all()
+        from app.db.interview_repository import timeout_candidates
+
+        rows = timeout_candidates(db, utcnow())
         for row in rows:
             svc = InterviewService(rt, db, row.user_id)
+            if svc.expire_lifetime(row):
+                continue
             if svc.elapsed(row) < row.config_json["duration_minutes"] * 60:
                 continue
             turns = svc.turns(row)

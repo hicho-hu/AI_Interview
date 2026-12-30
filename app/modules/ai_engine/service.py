@@ -318,7 +318,7 @@ class EngineService(Service):
             for asset_id in asset_ids:
                 transcripts.append(self.transcribe(row, turn, asset_id))
             text = "\n".join(t["text"] for t in transcripts)
-            require(len(text) <= 20000, "AI_OUTPUT_INVALID", "回答转写超过限制", 502)
+            require(len(text) <= 100000, "AI_OUTPUT_INVALID", "回答转写超过限制", 502)
             turn.transcript_encrypted = self.rt.security.encrypt(text)
             confidence_values = [t["confidence"] for t in transcripts if t["confidence"] is not None]
             turn.confidence = min(confidence_values) if confidence_values else None

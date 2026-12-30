@@ -4,13 +4,12 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.responses import FileResponse
-from sqlalchemy import select
 
 from app.api.dependencies import current_user, db_session, ok, service
 from app.core.errors import require
 from app.core.security import utcnow
 from app.db.models import MediaAsset, Task
-from app.db.repository import owned, page_query
+from app.db.repository import owned
 from app.modules.media.service import MediaService, aware
 from app.modules.shared import Service
 from app.schemas.contracts import Envelope, UploadComplete, UploadInput
@@ -24,21 +23,15 @@ def list_media(
     request: Request,
     interview_id: Optional[str] = None,
     turn_id: Optional[str] = None,
+    media_type: Optional[str] = None,
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     db=Depends(db_session, scope="function"),
     user=Depends(current_user),
 ):
-    stmt = select(MediaAsset).where(MediaAsset.user_id == user.id, MediaAsset.status != "DELETED")
-    if interview_id:
-        stmt = stmt.where(MediaAsset.interview_id == interview_id)
-    if turn_id:
-        stmt = stmt.where(MediaAsset.turn_id == turn_id)
-    rows, total = page_query(db, stmt.order_by(MediaAsset.created_at), page, page_size)
-    svc = service(MediaService, request, db, user)
-    return ok(
-        request, {"items": [svc.view(r) for r in rows], "total": total, "page": page, "page_size": page_size}
-    )
+    return ok(request, service(MediaService, request, db, user).listing(
+        interview_id=interview_id, turn_id=turn_id, media_type=media_type, page=page, page_size=page_size,
+    ))
 
 
 @router.post("/media/upload-url", response_model=Envelope, status_code=201)

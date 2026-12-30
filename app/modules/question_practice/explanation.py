@@ -1,3 +1,4 @@
+from app.core.ai_disclosure import disclose_ai_content
 from app.core.errors import require
 from app.core.security import utcnow
 from app.db import question_practice_repository as repo
@@ -16,7 +17,7 @@ class PracticeExplanationService(Service):
 
     def view(self, row):
         content = self.decrypt_json(row["content_encrypted"], {})
-        explanation = content.get("explanation")
+        explanation = disclose_ai_content(content.get("explanation"))
         task = self.db.get(Task, content.get("explanation_task_id")) if content.get("explanation_task_id") else None
         require(not task or task.user_id == self.uid, "RESOURCE_NOT_FOUND", "讲解不存在", 404)
         return {"status": "READY" if explanation else task.status if task else "NOT_REQUESTED",
@@ -62,7 +63,7 @@ class PracticeExplanationService(Service):
         canonical = {question["round_no"]: question["question"] for question in questions}
         explanation["items"] = [dict(item, question=canonical[item["round_no"]])
                                 for item in sorted(explanation["items"], key=lambda item: item["round_no"])]
-        explanation["disclaimer"] = "AI 生成的参考讲解，供学习和训练使用，不代表相关公司的官方标准答案。"
+        explanation = disclose_ai_content({**explanation, "disclaimer": "AI生成的参考讲解，供学习和训练使用，不代表相关公司的官方标准答案。"})
         explanation["generated_at"] = str(utcnow())
         # Merge with the latest encrypted snapshot after the remote call so new
         # cached question audio and privacy deletion cannot be overwritten.

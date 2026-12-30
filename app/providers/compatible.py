@@ -2,10 +2,7 @@
 
 import base64
 import json
-import subprocess
-import tempfile
 import time
-from pathlib import Path
 from typing import Any
 
 import httpx
@@ -212,53 +209,28 @@ class CompatibleProvider:
         }
         if operation == "asr":
             audio = self.storage.read(payload["object_key"])
-            if payload["mime_type"] not in ("audio/wav", "audio/x-wav") or len(audio) > 24 * 1024 * 1024:
-                try:
-                    with tempfile.TemporaryDirectory() as folder:
-                        source, target = Path(folder) / "source", Path(folder) / "answer.wav"
-                        source.write_bytes(audio)
-                        subprocess.run(
-                            [
-                                s.ffmpeg_bin,
-                                "-v",
-                                "error",
-                                "-i",
-                                str(source),
-                                "-vn",
-                                "-ac",
-                                "1",
-                                "-ar",
-                                "16000",
-                                "-t",
-                                "180",
-                                str(target),
-                            ],
-                            check=True,
-                            timeout=40,
-                            capture_output=True,
-                        )
-                        audio = target.read_bytes()
-                except (OSError, subprocess.SubprocessError) as exc:
-                    raise BusinessError(
-                        "MEDIA_PROCESSOR_UNAVAILABLE", "音轨提取失败，请检查 ffmpeg", 503
-                    ) from exc
-            if s.asr_provider == "qwen":
-                result = QwenASR(self.request).transcribe(audio, s.asr_model, payload["language"])
-                text = result.choices[0].message.content
-                usage["input_tokens"] = result.usage.prompt_tokens
-                usage["output_tokens"] = result.usage.completion_tokens
-                usage["units"]["asr_provider"] = "qwen"
-            else:
-                response = self.request(
-                    "/audio/transcriptions",
-                    files={"file": ("answer.wav", audio, "audio/wav")},
-                    data={
-                        "model": s.asr_model,
-                        "language": payload["language"].split("-")[0],
-                        "response_format": "json",
-                    },
-                )
-                text = response.json()["text"]
+            from app.providers.audio_chunks import wav_chunks
+
+            texts = []
+            for chunk in wav_chunks(audio, payload["mime_type"], ffmpeg_bin=s.ffmpeg_bin):
+                if s.asr_provider == "qwen":
+                    result = QwenASR(self.request).transcribe(chunk, s.asr_model, payload["language"])
+                    text = result.choices[0].message.content
+                    usage["input_tokens"] += result.usage.prompt_tokens
+                    usage["output_tokens"] += result.usage.completion_tokens
+                    usage["units"]["asr_provider"] = "qwen"
+                else:
+                    response = self.request(
+                        "/audio/transcriptions",
+                        files={"file": ("answer.wav", chunk, "audio/wav")},
+                        data={"model": s.asr_model, "language": payload["language"].split("-")[0],
+                              "response_format": "json"},
+                    )
+                    text = response.json()["text"]
+                require(isinstance(text, str), "AI_OUTPUT_INVALID", "语音识别响应格式无效", 502)
+                texts.append(text)
+            text = "\n".join(texts)
+            usage["units"]["asr_chunks"] = len(texts)
             data = {
                 "text": text,
                 "confidence": None,

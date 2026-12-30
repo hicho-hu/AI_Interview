@@ -7,10 +7,12 @@ import wave
 from datetime import timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
+from uuid import UUID
 
 from sqlalchemy import select
 
 from app.core.errors import BusinessError, require
+from app.core.media_limits import RECORDING_MAX_BYTES, RECORDING_MAX_MS
 from app.core.security import new_id, utcnow
 from app.db.models import Interview, MediaAsset, ResumeAsset, Turn
 from app.db.repository import owned
@@ -172,6 +174,13 @@ def inspect_media(data, mime, kind, *, ffprobe_bin="ffprobe"):
 
 
 class MediaService(Service):
+    def listing(self, *, interview_id=None, turn_id=None, media_type=None, page=1, page_size=20):
+        from app.db.media_repository import media_page
+
+        rows, total = media_page(self.db, self.uid, interview_id=interview_id, turn_id=turn_id,
+                                 media_type=media_type, page=page, page_size=page_size)
+        return {"items": [self.view(row) for row in rows], "total": total, "page": page, "page_size": page_size}
+
     def upload_credentials(self, asset):
         from app.db.user_repository import upload_storage_owner
         from app.infrastructure.storage.sts_service import generate_sts_token
@@ -195,7 +204,7 @@ class MediaService(Service):
             practice = owned_session(self.db, data.practice_session_id, self.uid)
             require(practice["status"] == "IN_PROGRESS", "PRACTICE_INVALID_STATE", "本次练习已结束", 409)
             require(PracticeEntitlements(self.rt, self.db, self.uid).rules()["voice_enabled"], "PRACTICE_VOICE_DISABLED", "语音作答暂未开放", 409)
-            require(data.duration_ms <= 180000, "MEDIA_TOO_LONG", "单轮录音最长3分钟")
+            require(data.duration_ms <= RECORDING_MAX_MS, "MEDIA_TOO_LONG", "录音超过本场面试可用时长")
         session_recording = kind in ("SESSION_AUDIO", "SESSION_VIDEO", "SESSION_CAPTIONS")
         if session_recording:
             IdentityService(self.rt, self.db, self.uid).require_consents(
@@ -251,8 +260,8 @@ class MediaService(Service):
             ext in MIMES[kind].get(data.content_type, set()), "MEDIA_INVALID_FORMAT", "不支持的文件格式", 415
         )
         maximum = (
-            512 * 1024 * 1024
-            if session_recording
+            RECORDING_MAX_BYTES
+            if session_recording or kind in ("AUDIO", "VIDEO", "PRACTICE_AUDIO")
             else 10 * 1024 * 1024
             if kind in ("RESUME", "JD_IMAGE")
             else self.rt.settings.max_upload_bytes
@@ -262,12 +271,10 @@ class MediaService(Service):
             require(data.size <= 1024 * 1024, "MEDIA_TOO_LARGE", "字幕文件最大 1 MB", 413)
         if kind in ("AUDIO", "VIDEO"):
             require(
-                data.duration_ms and data.duration_ms <= (120000 if kind == "VIDEO" else 180000),
+                data.duration_ms and data.duration_ms <= RECORDING_MAX_MS,
                 "MEDIA_TOO_LONG",
-                "单题录音最长 3 分钟，录像最长 2 分钟",
+                "录制超过本场面试可用时长",
             )
-        if kind == "VIDEO":
-            require(data.duration_ms <= 120000, "MEDIA_TOO_LONG", "视频单段最长 2 分钟")
         if kind == "RESUME":
             lock_resume_library(self.db, self.uid)
             existing = find_named_resume(self.db, self.uid, data.filename)
@@ -367,6 +374,8 @@ class MediaService(Service):
 
     def complete(self, asset_id, data):
         row = owned(self.db, MediaAsset, asset_id, self.uid)
+        require(data.audio_offset_ms is None or data.audio_asset_id,
+                "MEDIA_INVALID_SCOPE", "分段合轨必须关联回答音轨")
         if data.audio_asset_id:
             from app.db.media_repository import lock_media
 
@@ -412,10 +421,15 @@ class MediaService(Service):
             )
             interview = owned(self.db, Interview, row.interview_id, self.uid)
             require(not interview.deleted_at, "RESOURCE_NOT_FOUND", "面试不存在", 404)
-            require(abs(audio.duration_ms - row.duration_ms) <= 1500, "MEDIA_DURATION_MISMATCH", "录像与回答录音时长不匹配")
+            if data.audio_offset_ms is None:
+                require(abs(audio.duration_ms - row.duration_ms) <= 1500, "MEDIA_DURATION_MISMATCH", "录像与回答录音时长不匹配")
+            else:
+                require(data.audio_offset_ms + row.duration_ms <= audio.duration_ms + 1500,
+                        "MEDIA_DURATION_MISMATCH", "录像片段超出回答音轨范围")
             content = mux_answer(content, self.rt.storage.read(audio.object_key), row.duration_ms,
                                  ffmpeg_bin=self.rt.settings.ffmpeg_bin, ffprobe_bin=self.rt.settings.ffprobe_bin,
-                                 maximum=self.rt.settings.max_upload_bytes)
+                                 maximum=RECORDING_MAX_BYTES,
+                                 **({"audio_offset_ms": data.audio_offset_ms} if data.audio_offset_ms is not None else {}))
             # Never replace an incoming grant or an accepted object. A failed
             # transaction can retry from the original video with the same ticket.
             staging = str(Path(row.object_key).parent / (new_id() + ".mp4"))
@@ -427,13 +441,7 @@ class MediaService(Service):
             require(
                 0
                 < duration
-                <= (
-                    7200000
-                    if row.media_type in ("SESSION_AUDIO", "SESSION_VIDEO")
-                    else 120000
-                    if row.media_type == "VIDEO"
-                    else 180000
-                ),
+                <= RECORDING_MAX_MS,
                 "MEDIA_TOO_LONG",
                 "媒体实际时长超出范围",
             )
@@ -483,7 +491,12 @@ class MediaService(Service):
                 and audio.turn_id == row.turn_id, "MEDIA_INVALID_SCOPE", "合轨音频必须属于同一面试轮次", 409)
         interview = owned(self.db, Interview, row.interview_id, self.uid)
         require(not interview.deleted_at, "RESOURCE_NOT_FOUND", "面试不存在", 404)
+        if data.audio_offset_ms is not None:
+            require(data.audio_offset_ms + row.duration_ms <= audio.duration_ms + 1500,
+                    "MEDIA_DURATION_MISMATCH", "录像片段超出回答音轨范围")
         payload = data.model_dump(exclude={"defer_processing"})
+        if data.audio_offset_ms is None:
+            payload.pop("audio_offset_ms", None)
         existing = processing_video_task(self.db, row.id)
         if existing:
             require(self.decrypt_json(existing.payload_encrypted) == payload,
@@ -498,6 +511,25 @@ class MediaService(Service):
 
     def view(self, row):
         valid = row.status == "READY" and aware(row.expires_at) > utcnow()
+        offset = None
+        recording = {}
+        if row.media_type in ("SESSION_AUDIO", "SESSION_VIDEO", "SESSION_CAPTIONS"):
+            # A resumed Web interview uploads separate recordings. The existing
+            # client-generated filename carries the same UUID for all three tracks.
+            suffix = "-" + row.media_type.removeprefix("SESSION_").lower()
+            stem = Path(row.filename).stem
+            if stem.startswith("interview-") and stem.endswith(suffix):
+                try:
+                    recording["recording_id"] = str(UUID(stem[len("interview-"):-len(suffix)]))
+                except ValueError:
+                    pass
+            recording["created_at"] = aware(row.created_at).isoformat()
+        if row.media_type == "VIDEO":
+            from app.db.media_repository import processing_video_task
+
+            task = processing_video_task(self.db, row.id)
+            if task and task.user_id == self.uid:
+                offset = self.decrypt_json(task.payload_encrypted, {}).get("audio_offset_ms")
         return {
             "id": row.id,
             "media_type": row.media_type,
@@ -509,6 +541,8 @@ class MediaService(Service):
             "content_type": row.mime_type,
             "size_bytes": row.size_bytes,
             "duration_ms": row.duration_ms,
+            **recording,
+            **({"audio_offset_ms": offset} if offset is not None else {}),
             "checksum": row.checksum,
             "expires_at": str(row.expires_at),
             "download_url": self.rt.storage.url(row) if valid else None,

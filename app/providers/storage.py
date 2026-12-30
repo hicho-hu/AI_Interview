@@ -7,6 +7,7 @@ import boto3
 from botocore.config import Config
 
 from app.core.errors import BusinessError, require
+from app.core.media_limits import RECORDING_MAX_BYTES
 
 
 class Storage(Protocol):
@@ -85,7 +86,7 @@ class S3Storage:
 
     def read(self, key):
         response = self.client.get_object(Bucket=self.settings.s3_bucket, Key=key)
-        return response["Body"].read(self.settings.max_upload_bytes + 1)
+        return response["Body"].read(max(self.settings.max_upload_bytes, RECORDING_MAX_BYTES) + 1)
 
     def head(self, key):
         try:
